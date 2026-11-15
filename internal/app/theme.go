@@ -1,6 +1,7 @@
 package app
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -45,59 +46,98 @@ type Palette struct {
 func GetPalette(dark bool) Palette {
 	if dark {
 		return Palette{
-			WindowBg:      ui.RGB(18, 20, 26),
-			SidebarBg:     ui.RGB(24, 27, 34),
-			HeaderBg:      ui.RGB(28, 31, 40),
-			CardBg:        ui.RGB(30, 34, 44),
-			ElevatedBg:    ui.RGB(38, 43, 56),
-			Border:        ui.RGB(48, 54, 68),
-			TextPrimary:   ui.RGB(230, 234, 242),
-			TextSecondary: ui.RGB(145, 155, 175),
-			Accent:        ui.RGB(64, 158, 255),
-			AccentSoft:    ui.RGBA(64, 158, 255, 0.18),
-			Success:       ui.RGB(103, 194, 58),
-			Warning:       ui.RGB(230, 162, 60),
-			Danger:        ui.RGB(245, 108, 108),
-			TerminalBg:    ui.RGB(13, 15, 20),
-			TerminalFg:    ui.RGB(168, 230, 207),
+			WindowBg:      ui.Hex("#1c1f24"),
+			SidebarBg:     ui.Hex("#20242a"),
+			HeaderBg:      ui.Hex("#252930"),
+			CardBg:        ui.Hex("#252930"),
+			ElevatedBg:    ui.Hex("#2d323a"),
+			Border:        ui.Hex("#3c434e"),
+			TextPrimary:   ui.Hex("#e5e9ef"),
+			TextSecondary: ui.Hex("#a6afbc"),
+			Accent:        ui.Hex("#8bb4f3"),
+			AccentSoft:    ui.Hex("#2c3c53"),
+			Success:       ui.Hex("#82c5a3"),
+			Warning:       ui.Hex("#e4bb76"),
+			Danger:        ui.Hex("#f19b9b"),
+			TerminalBg:    ui.Hex("#1c1f24"),
+			TerminalFg:    ui.Hex("#d4dce8"),
 		}
 	}
 	return Palette{
-		WindowBg:      ui.RGB(245, 247, 250),
-		SidebarBg:     ui.RGB(255, 255, 255),
-		HeaderBg:      ui.RGB(238, 241, 246),
-		CardBg:        ui.RGB(255, 255, 255),
-		ElevatedBg:    ui.RGB(248, 250, 252),
-		Border:        ui.RGB(218, 224, 233),
-		TextPrimary:   ui.RGB(48, 49, 51),
-		TextSecondary: ui.RGB(120, 126, 138),
-		Accent:        ui.RGB(64, 158, 255),
-		AccentSoft:    ui.RGBA(64, 158, 255, 0.14),
-		Success:       ui.RGB(82, 176, 48),
-		Warning:       ui.RGB(212, 136, 6),
-		Danger:        ui.RGB(224, 72, 72),
-		TerminalBg:    ui.RGB(24, 27, 34),
-		TerminalFg:    ui.RGB(168, 230, 207),
+		WindowBg:      ui.Hex("#f8f9fb"),
+		SidebarBg:     ui.Hex("#eef1f5"),
+		HeaderBg:      ui.Hex("#f3f5f8"),
+		CardBg:        ui.Hex("#fdfdfe"),
+		ElevatedBg:    ui.Hex("#e8ecf2"),
+		Border:        ui.Hex("#cbd2dd"),
+		TextPrimary:   ui.Hex("#252d39"),
+		TextSecondary: ui.Hex("#596576"),
+		Accent:        ui.Hex("#315f9f"),
+		AccentSoft:    ui.Hex("#dfe9f7"),
+		Success:       ui.Hex("#28724e"),
+		Warning:       ui.Hex("#8c601c"),
+		Danger:        ui.Hex("#ad3939"),
+		TerminalBg:    ui.Hex("#f3f5f8"),
+		TerminalFg:    ui.Hex("#303f54"),
 	}
+}
+
+// NativeTheme 将应用语义色映射至 MyGo 控件，统一输入框、弹出菜单和键盘焦点。
+func NativeTheme(dark bool) *ui.Theme {
+	pal := GetPalette(dark)
+	t := ui.LightTheme()
+	if dark {
+		t = ui.DarkTheme()
+	}
+	t.Background = pal.WindowBg
+	t.Surface = pal.CardBg
+	t.SurfaceHover = pal.ElevatedBg
+	t.SurfacePressed = pal.AccentSoft
+	t.Border = pal.Border
+	t.Text = pal.TextPrimary
+	t.TextMuted = pal.TextSecondary
+	t.Accent = pal.Accent
+	t.AccentHover = pal.Accent.Mix(pal.TextPrimary, 0.12)
+	t.AccentPressed = pal.Accent.Mix(pal.WindowBg, 0.15)
+	t.AccentText = ui.Hex("#fdfdfe")
+	if dark {
+		t.AccentText = ui.Hex("#1c1f24")
+	}
+	t.Danger, t.Warning, t.Success = pal.Danger, pal.Warning, pal.Success
+	t.Selection, t.Focus = pal.AccentSoft, pal.Accent
+	t.Scrollbar = pal.TextSecondary
+	t.Radius, t.Spacing, t.FontSize = 5, 3.5, 13
+	if runtime.GOOS == "windows" {
+		t.Font = "Microsoft YaHei UI"
+	}
+	return t
+}
+
+// keyListTheme 为键列表提供柔和选中底色，并保持窗口失焦后的文字对比度。
+func keyListTheme(base *ui.Theme, pal Palette) *ui.Theme {
+	t := *base
+	t.Accent, t.InactiveAccent = pal.AccentSoft, pal.AccentSoft
+	t.AccentText = pal.TextPrimary
+	return &t
 }
 
 // KeyTypeBadgeColor 返回不同 Redis 数据类型对应的视觉徽章颜色（复刻 ARDM 经典配色）
 func KeyTypeBadgeColor(kType model.KeyType) ui.Color {
 	switch kType {
 	case model.KeyTypeString:
-		return ui.RGB(64, 158, 255) // 蓝色
+		return ui.Hex("#315f9f") // 蓝色
 	case model.KeyTypeHash:
-		return ui.RGB(155, 89, 182) // 紫色
+		return ui.Hex("#775392") // 紫色
 	case model.KeyTypeList:
-		return ui.RGB(103, 194, 58) // 绿色
+		return ui.Hex("#28724e") // 绿色
 	case model.KeyTypeSet:
-		return ui.RGB(230, 162, 60) // 橙色
+		return ui.Hex("#8c601c") // 橙色
 	case model.KeyTypeZSet:
-		return ui.RGB(235, 87, 131) // 品红色
+		return ui.Hex("#a13e68") // 品红色
 	case model.KeyTypeStream:
-		return ui.RGB(23, 162, 184) // 青色
+		return ui.Hex("#27717e") // 青色
 	default:
-		return ui.RGB(144, 147, 153)
+		return ui.Hex("#596576")
 	}
 }
 
@@ -118,7 +158,7 @@ func RenderTypeBadge(c *ui.Context, kType model.KeyType) ui.Element {
 			ui.Text(c, label).
 				FontSize(11).
 				Bold().
-				TextColor(ui.RGB(255, 255, 255))
+				TextColor(ui.Hex("#fdfdfe"))
 		})
 }
 
@@ -126,18 +166,15 @@ func RenderTypeBadge(c *ui.Context, kType model.KeyType) ui.Element {
 func RenderMetricCard(c *ui.Context, pal Palette, title string, mainVal string, subLine1 string, subLine2 string, accentColor ui.Color) ui.Element {
 	return ui.Column(c).
 		Grow(1).
-		Basis(210).
+		Basis(180).
 		Background(pal.CardBg).
 		Border(1, pal.Border).
-		Radius(8).
-		Padding(14).
-		Gap(6).
+		Radius(6).
+		Padding(16).
+		Gap(8).
 		Children(func() {
-			ui.Row(c).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, title).FontSize(12).Bold().TextColor(pal.TextSecondary)
-				ui.Box(c).Size(8, 8).Radius(4).Background(accentColor)
-			})
-			ui.Text(c, mainVal).FontSize(22).Bold().TextColor(pal.TextPrimary).SingleLine()
+			ui.Text(c, title).FontSize(12).TextColor(pal.TextSecondary)
+			ui.Text(c, mainVal).Font("Consolas").FontSize(25).Bold().TextColor(pal.TextPrimary).SingleLine()
 			if subLine1 != "" {
 				ui.Text(c, subLine1).FontSize(12).TextColor(pal.TextSecondary).SingleLine()
 			}

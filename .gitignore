@@ -32,3 +32,6 @@ go.work.sum
 # .idea/
 # .vscode/
 dist/
+.codex
+.agents/skills/astra-orchestrator
+outputs

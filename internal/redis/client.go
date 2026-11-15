@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"sort"
 	"strconv"
@@ -596,51 +597,88 @@ func (cw *ClientWrapper) CreateNewKey(ctx context.Context, key string, kType mod
 	if err := cw.checkWritable(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(key) == "" {
+	key = strings.TrimSpace(key)
+	if key == "" {
 		return fmt.Errorf("Key 名称不能为空")
 	}
+	if ttlSec < -1 || ttlSec > maxCreateKeyTTLSeconds {
+		return fmt.Errorf("TTL 必须为 -1、0 或 Go time.Duration 可表示范围内的正整数秒数")
+	}
 
-	var err error
+	args := []interface{}{string(kType), ttlSec, fieldOrScore, val}
 	switch kType {
 	case model.KeyTypeString:
-		err = cw.client.Set(ctx, key, val, 0).Err()
 	case model.KeyTypeHash:
 		if fieldOrScore == "" {
 			fieldOrScore = "field1"
 		}
-		err = cw.client.HSet(ctx, key, fieldOrScore, val).Err()
+		args[2] = fieldOrScore
 	case model.KeyTypeList:
-		err = cw.client.RPush(ctx, key, val).Err()
 	case model.KeyTypeSet:
-		err = cw.client.SAdd(ctx, key, val).Err()
 	case model.KeyTypeZSet:
 		score, parseErr := strconv.ParseFloat(strings.TrimSpace(fieldOrScore), 64)
-		if parseErr != nil {
-			score = 1.0
+		if parseErr != nil || math.IsNaN(score) || math.IsInf(score, 0) {
+			return fmt.Errorf("ZSet 分值需为有限数字")
 		}
-		err = cw.client.ZAdd(ctx, key, goredis.Z{Score: score, Member: val}).Err()
+		args[2] = strconv.FormatFloat(score, 'g', -1, 64)
 	case model.KeyTypeStream:
 		fName := strings.TrimSpace(fieldOrScore)
 		if fName == "" {
 			fName = "message"
 		}
-		err = cw.client.XAdd(ctx, &goredis.XAddArgs{
-			Stream: key,
-			ID:     "*",
-			Values: map[string]interface{}{fName: val},
-		}).Err()
+		args[2] = fName
 	default:
 		return fmt.Errorf("不支持的数据类型: %s", kType)
 	}
+
+	// Lua 将名称冲突检查、类型初始化和过期时间设置作为一个原子操作，
+	// 避免并发创建时覆盖已有数据；单键脚本兼容 Redis Cluster。
+	created, err := cw.client.Eval(ctx, createNewKeyScript, []string{key}, args...).Int()
 	if err != nil {
 		return err
 	}
-
-	if ttlSec > 0 {
-		_ = cw.client.Expire(ctx, key, time.Duration(ttlSec)*time.Second).Err()
+	if created == 0 {
+		return fmt.Errorf("Key [%s] 已存在，请更换名称", key)
 	}
 	return nil
 }
+
+const createNewKeyScript = `
+if redis.call('EXISTS', KEYS[1]) == 1 then
+  return 0
+end
+
+local ttl = tonumber(ARGV[2])
+if ttl and ttl > 0 then
+  -- 先对空键执行相同的 EXPIRE，提前检查权限和参数，避免建键后才失败。
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+
+local kind = ARGV[1]
+if kind == 'string' then
+  redis.call('SET', KEYS[1], ARGV[4])
+elseif kind == 'hash' then
+  redis.call('HSET', KEYS[1], ARGV[3], ARGV[4])
+elseif kind == 'list' then
+  redis.call('RPUSH', KEYS[1], ARGV[4])
+elseif kind == 'set' then
+  redis.call('SADD', KEYS[1], ARGV[4])
+elseif kind == 'zset' then
+  redis.call('ZADD', KEYS[1], ARGV[3], ARGV[4])
+elseif kind == 'stream' then
+  redis.call('XADD', KEYS[1], '*', ARGV[3], ARGV[4])
+else
+  return redis.error_reply('UNSUPPORTED_TYPE')
+end
+
+if ttl and ttl > 0 then
+  redis.call('EXPIRE', KEYS[1], ARGV[2])
+end
+return 1
+`
+
+// CreateNewKey 的 TTL 最终会以 time.Duration 秒数参与应用其余 TTL 计算。
+const maxCreateKeyTTLSeconds = int64(^uint64(0)>>1) / int64(time.Second)
 
 // SetStringValue 保存修改后的 String 类型键值，并保持原有的剩余 TTL（KEEPTTL）
 func (cw *ClientWrapper) SetStringValue(ctx context.Context, key, value string) error {

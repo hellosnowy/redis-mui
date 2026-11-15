@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -30,6 +31,54 @@ func saveTestScreenshot(t *testing.T, tester *ui.Tester, filename string) {
 	}
 	defer f.Close()
 	_ = png.Encode(f, img)
+}
+
+// TestNativeWorkspaceStates 检查双主题和最小窗口下的入口、标签关闭及原生弹窗。
+func TestNativeWorkspaceStates(t *testing.T) {
+	for _, dark := range []bool{true, false} {
+		for _, size := range [][2]int{{1400, 880}, {980, 640}} {
+			t.Run(fmt.Sprintf("dark_%v_%d", dark, size[0]), func(t *testing.T) {
+				store, err := config.NewStoreWithPath(filepath.Join(t.TempDir(), "config.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				app := NewApplicationWithStore(store)
+				app.DarkMode = dark
+				tester := ui.NewTester(app.View, size[0], size[1])
+				if tester.HasText("Another Redis Desktop Manager") || !tester.HasText("开始管理 Redis") {
+					t.Fatal("欢迎页应显示连接引导且不包含旧说明")
+				}
+				prefix := fmt.Sprintf("%v_%d_", dark, size[0])
+				saveTestScreenshot(t, tester, prefix+"welcome.png")
+				connID := store.Config.Connections[0].ID
+				app.ensureRuntime(connID).Connected = true
+				app.OpenExecLogTab()
+				app.CloseTabByID(app.Tabs[0].ID)
+				tester.Frame()
+				for _, label := range []string{"Status 监控", "CLI 控制台", "Pub/Sub", "慢查询日志"} {
+					if !tester.HasText(label) {
+						t.Fatalf("关闭全部标签后工具入口不可用: %s", label)
+					}
+				}
+				if err := tester.Click("CLI 控制台"); err != nil {
+					t.Fatal(err)
+				}
+				if len(app.Tabs) != 1 || app.Tabs[0].Kind != TabKindCLI {
+					t.Fatal("CLI 工具未打开标签页")
+				}
+				saveTestScreenshot(t, tester, prefix+"cli.png")
+				app.OpenNewConnectionModal()
+				tester.Frame()
+				saveTestScreenshot(t, tester, prefix+"connection.png")
+				if err := tester.Click("取消"); err != nil {
+					t.Fatal(err)
+				}
+				if app.ShowConnModal {
+					t.Fatal("取消应关闭连接弹窗")
+				}
+			})
+		}
+	}
 }
 
 // TestApplicationUIRenderingAndInteractions 使用 mygo/ui 的 Tester 验证主界面、树形键空间、Status 大盘、Key 编辑器及弹窗的完整渲染与点击交互
@@ -86,13 +135,21 @@ func TestApplicationUIRenderingAndInteractions(t *testing.T) {
 	})
 
 	tester := ui.NewTester(app.View, 1400, 880)
-	if !tester.HasText("REDIS-MUI") {
-		t.Fatal("主窗口顶部标题未成功渲染")
+	if tester.HasText("REDIS-MUI") {
+		t.Fatal("顶部 logo 工具栏应已移除")
 	}
 	if !tester.HasText("v7.4.1") {
 		t.Fatal("Status 监控大盘中的 Redis 版本号未成功渲染")
 	}
 	saveTestScreenshot(t, tester, "1_status_dashboard.png")
+	tester.SetSize(980, 640)
+	tester.Frame()
+	saveTestScreenshot(t, tester, "1_status_compact.png")
+	tester.Scroll(950, 400, 0, 400)
+	tester.Frame()
+	saveTestScreenshot(t, tester, "1_status_compact_scrolled.png")
+	tester.SetSize(1400, 880)
+	tester.Frame()
 
 	// 验证模拟打开 Hash 类型 Key 详情编辑器并渲染
 	hashTab := &WorkspaceTab{

@@ -50,6 +50,8 @@ type WorkspaceTab struct {
 	DB int
 	// Loading 是否正在后台加载数据
 	Loading bool
+	// KeyLoadGeneration 保证刷新或筛选仅应用最新一轮键数据。
+	KeyLoadGeneration uint64
 	// ErrorMsg 当前标签页的局部错误提示
 	ErrorMsg string
 
@@ -134,6 +136,8 @@ type WorkspaceTab struct {
 	ExecLogFilter string
 	// ExecLogTableState 命令审计日志表格状态
 	ExecLogTableState ui.ListState
+	// ExecLogSelected 保存选中记录，避免新日志插入后行号指向其他记录。
+	ExecLogSelected *model.ExecLogEntry
 }
 
 // ConnectionRuntime 保存单个 Redis 连接在运行期的会话、扫描游标与键树状态
@@ -180,6 +184,10 @@ type ConnectionRuntime struct {
 
 // Application 是 Redis-MUI 桌面应用的核心状态机与视图协调器
 type Application struct {
+	NewKeyDialogState
+	TransferDeleteState
+	// nativeMenu 保存原生菜单，用于同步连接与标签状态。
+	nativeMenu *mygo.Menu
 	// Store 本地配置持久化存储
 	Store *config.Store
 	// LogCollector 全局 Redis 命令执行审计收集器
@@ -204,6 +212,11 @@ type Application struct {
 	Tabs []*WorkspaceTab
 	// ActiveTabIdx 当前激活显示的标签页索引
 	ActiveTabIdx int
+	// TabBarScroll 保存原生标签栏的横向滚动位置。
+	TabBarScroll ui.ScrollState
+	// LastTabBarRevealID 与 LastTabBarRevealWorkspaceWidth 记录上次显示的活动标签和工作区可用宽度。
+	LastTabBarRevealID             string
+	LastTabBarRevealWorkspaceWidth float32
 	// StatusBanner 底部状态栏即时反馈消息
 	StatusBanner string
 
@@ -230,6 +243,8 @@ type Application struct {
 	TestConnStatus string
 	// TestingConn 是否正在测试连接
 	TestingConn bool
+	// ConnModalGeneration 隔离关闭、重开表单后的旧连接测试回调。
+	ConnModalGeneration uint64
 
 	// ShowNewKeyModal 是否显示新建 Key 弹窗
 	ShowNewKeyModal bool
@@ -245,22 +260,6 @@ type Application struct {
 	NewKeyExtraInput string
 	// NewKeyValueInput 新建 Key 初始内容输入框
 	NewKeyValueInput string
-
-	// ShowImportExportModal 是否显示连接配置 JSON 导入/导出弹窗
-	ShowImportExportModal bool
-	// ImportExportText 导入/导出的 JSON 文本内容
-	ImportExportText string
-	// ImportExportMsg 导入/导出结果反馈
-	ImportExportMsg string
-
-	// ShowBatchDeleteModal 是否显示批量删除 Key 确认弹窗
-	ShowBatchDeleteModal bool
-	// BatchDeleteConnID 批量删除所属连接 ID
-	BatchDeleteConnID string
-	// BatchDeletePattern 批量删除匹配的模式或目录前缀
-	BatchDeletePattern string
-	// BatchDeletePreview 匹配待删除的键名列表预览
-	BatchDeletePreview []string
 }
 
 // NewApplication 创建并初始化 Redis-MUI 应用程序实例
@@ -275,12 +274,12 @@ func NewApplicationWithStore(store *config.Store) *Application {
 		Store:          store,
 		LogCollector:   redis.NewExecLogCollector(600),
 		DarkMode:       store.Config.DarkMode,
-		SidebarWidth:   360,
+		SidebarWidth:   336,
 		GroupOpenState: make(map[string]*bool),
 		ConnOpenState:  make(map[string]*bool),
 		Runtimes:       make(map[string]*ConnectionRuntime),
 		ActiveTabIdx:   0,
-		StatusBanner:   "就绪 — 选择左侧 Redis 连接或点击「+ 新建连接」开始管理",
+		StatusBanner:   "就绪，请选择连接开始管理",
 	}
 	for _, c := range store.Config.Connections {
 		app.ensureRuntime(c.ID)
@@ -337,62 +336,9 @@ func (app *Application) SetStatus(format string, args ...interface{}) {
 
 // SetupMenu 配置桌面端原生顶部应用菜单栏
 func (app *Application) SetupMenu() {
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{
-			Label: "连接 (Connections)",
-			Submenu: []*mygo.MenuItem{
-				{
-					Label:       "新建连接 (New Connection)...",
-					Accelerator: "CmdOrCtrl+N",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						app.RunUI(func() {
-							app.OpenNewConnectionModal()
-						})
-					},
-				},
-				{
-					Label: "导入 / 导出连接配置 (Import / Export JSON)...",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						app.RunUI(func() {
-							app.OpenImportExportModal()
-						})
-					},
-				},
-				mygo.Separator(),
-				{
-					Label:       "退出 (Quit)",
-					Accelerator: "CmdOrCtrl+Q",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						mygo.App.Quit()
-					},
-				},
-			},
-		},
-		{
-			Label: "视图与工具 (View & Tools)",
-			Submenu: []*mygo.MenuItem{
-				{
-					Label:       "切换深色 / 浅色主题 (Toggle Dark/Light Theme)",
-					Accelerator: "CmdOrCtrl+T",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						app.RunUI(func() {
-							app.ToggleTheme()
-						})
-					},
-				},
-				{
-					Label:       "打开 GUI 命令执行日志 (Execution Logs)",
-					Accelerator: "CmdOrCtrl+L",
-					Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-						app.RunUI(func() {
-							app.OpenExecLogTab()
-						})
-					},
-				},
-			},
-		},
-	})
-	mygo.App.SetMenu(menu)
+	app.nativeMenu = app.buildNativeMenu()
+	app.syncNativeMenu()
+	mygo.App.SetMenu(app.nativeMenu)
 }
 
 // ToggleTheme 切换深色与浅色外观主题并持久化到配置文件
@@ -498,8 +444,8 @@ func (app *Application) ConnectAndLoad(connID string) {
 				rt.HasMoreKeys = nextCur != 0
 				app.RebuildKeyTree(connID)
 			}
-			app.OpenOrUpdateStatusTab(cfg, status)
-			app.SetStatus("已连接 [%s] — Redis %s，当前库加载 %d 个键", cfg.Name, status.RedisVersion, len(rt.Keys))
+			app.updateStatusTab(cfg, status, app.ActiveConnID == connID)
+			app.SetStatus("已连接 [%s]，Redis %s，当前库加载 %d 个键", cfg.Name, status.RedisVersion, len(rt.Keys))
 		})
 	}()
 }
@@ -644,27 +590,21 @@ func parseDBIndexFromOption(opt string) int {
 // View 是传给 mygo/ui 的顶层每帧声明式渲染入口函数
 func (app *Application) View(c *ui.Context) {
 	app.Services = c.Services()
-	if app.DarkMode {
-		c.SetTheme(ui.DarkTheme())
-	} else {
-		c.SetTheme(ui.LightTheme())
-	}
+	app.syncNativeMenu()
+	c.SetTheme(NativeTheme(app.DarkMode))
 	pal := GetPalette(app.DarkMode)
 
 	ui.Column(c).
 		Fill().
 		Background(pal.WindowBg).
 		Children(func() {
-			// 顶部全局工具栏
-			app.renderTopHeader(c, pal)
-
 			// 主体左右分栏：左侧连接与键导航树，右侧多标签页工作区
 			ui.Row(c).Grow(1).FillWidth().Children(func() {
 				ui.Split(c, &app.SidebarWidth, func() {
 					app.renderSidebar(c, pal)
 				}, func() {
 					app.renderWorkspace(c, pal)
-				}).Fill()
+				}).SplitReset(336).Fill()
 			})
 
 			// 底部状态栏
@@ -675,98 +615,12 @@ func (app *Application) View(c *ui.Context) {
 		})
 }
 
-// renderTopHeader 绘制应用顶部导航与快捷操作栏
-func (app *Application) renderTopHeader(c *ui.Context, pal Palette) {
-	ui.Row(c).
-		FillWidth().
-		Height(46).
-		Background(pal.HeaderBg).
-		Border(1, pal.Border).
-		PaddingX(14).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
-		Children(func() {
-			// 左侧品牌标识与快捷新建按钮
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Row(c).
-					Background(ui.RGB(216, 44, 32)).
-					Radius(6).
-					PaddingX(8).
-					PaddingY(4).
-					Children(func() {
-						ui.Text(c, "REDIS-MUI").FontSize(12).Bold().TextColor(ui.RGB(255, 255, 255))
-					})
-				ui.Text(c, "Another Redis Desktop Manager (Pure Go + MyGo UI)").
-					FontSize(13).
-					Bold().
-					TextColor(pal.TextPrimary)
-
-				ui.Divider(c).Vertical().Height(20)
-
-				if ui.PrimaryButton(c, "+ 新建连接").Clicked() {
-					app.OpenNewConnectionModal()
-				}
-				if ui.Button(c, "导入 / 导出").Clicked() {
-					app.OpenImportExportModal()
-				}
-			})
-
-			// 右侧全局运维与主题切换按钮
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if app.ActiveConnID != "" {
-					if rt, ok := app.Runtimes[app.ActiveConnID]; ok && rt.Connected {
-						if ui.Button(c, "Status 监控").Clicked() {
-							app.RefreshServerStatusAsync(app.ActiveConnID)
-						}
-						if ui.Button(c, "CLI 控制台").Clicked() {
-							app.OpenCLITab(app.ActiveConnID)
-						}
-						if ui.Button(c, "Pub/Sub").Clicked() {
-							app.OpenPubSubTab(app.ActiveConnID)
-						}
-						if ui.Button(c, "慢查询日志").Clicked() {
-							app.OpenSlowLogTab(app.ActiveConnID)
-						}
-					}
-				}
-				if ui.Button(c, "命令日志").Clicked() {
-					app.OpenExecLogTab()
-				}
-				themeLabel := "浅色模式"
-				if !app.DarkMode {
-					themeLabel = "深色模式"
-				}
-				if ui.Button(c, themeLabel).Clicked() {
-					app.ToggleTheme()
-				}
-			})
-		})
-}
-
 // renderStatusBar 绘制窗口底部状态信息与统计栏
 func (app *Application) renderStatusBar(c *ui.Context, pal Palette) {
-	ui.Row(c).
-		FillWidth().
-		Height(28).
-		Background(pal.HeaderBg).
-		Border(1, pal.Border).
-		PaddingX(12).
-		AlignItems(ui.Center).
-		Justify(ui.SpaceBetween).
-		Children(func() {
-			ui.Text(c, app.StatusBanner).
-				FontSize(12).
-				TextColor(pal.TextSecondary).
-				SingleLine()
-
-			ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
-				logCount := len(app.LogCollector.Snapshot())
-				ui.Text(c, fmt.Sprintf("已记录命令: %d 条", logCount)).
-					FontSize(11).
-					TextColor(pal.TextSecondary)
-				ui.Text(c, "Engine: mygo/ui GPU Native").
-					FontSize(11).
-					TextColor(pal.Accent)
-			})
-		})
+	ui.Row(c).FillWidth().Height(30).Background(pal.HeaderBg).PaddingX(16).
+		Gap(20).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, app.StatusBanner).Grow(1).FontSize(11).TextColor(pal.TextSecondary).SingleLine().Tooltip(app.StatusBanner)
+		ui.Text(c, fmt.Sprintf("已记录命令: %d 条", len(app.LogCollector.Snapshot()))).
+			FontSize(11).TextColor(pal.TextSecondary).SingleLine()
+	})
 }

@@ -13,15 +13,17 @@ func main() {
 	application := app.NewApplication()
 
 	mygo.App.WhenReady(func() {
+		_ = mygo.App.Dock.SetIcon(app.AppIconPNG)
 		application.SetupMenu()
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:     "Redis-MUI — Another Redis Desktop Manager (Pure Go + MyGo UI)",
+			Title:     "Redis-MUI",
 			Width:     1400,
 			Height:    880,
 			MinWidth:  980,
 			MinHeight: 640,
 			Content:   ui.View(application.View),
 		})
+		_ = win.SetIcon(app.AppIconPNG)
 		application.Window = win
 	})
 

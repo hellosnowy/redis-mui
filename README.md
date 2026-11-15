@@ -21,6 +21,7 @@ Redis-MUI 旨在提供 Redis Desktop Manager 的桌面端操作体验，无需 E
     - `Hash`：支持字段增删改及 Redis 7.4+ 字段级 TTL。
     - `Stream`：支持消息条目查看与消费组（Consumer Group）信息展示。
   - 支持键名重命名与键级 TTL 管理。
+  - 新建 Key 原子检查重名，不覆盖已有数据；修改已有键请从详情页进入。受限 ACL 需要允许 `EVAL`、`EXISTS`、对应类型的写命令，以及设置正数 TTL 时的 `EXPIRE`。
 - **多标签工作区**
   - **Server Status**：服务器运行指标、`Keyspace` 统计与 `INFO` 参数搜索面板。
   - **Key Detail**：键元数据与内容编辑器。

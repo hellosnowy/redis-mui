@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2530"/>
+      <stop offset="50%" stop-color="#141820"/>
+      <stop offset="100%" stop-color="#0D1016"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#475569"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="headerGrad" x1="96" y1="216" x2="928" y2="360" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FF574D"/>
+      <stop offset="55%" stop-color="#EF352E"/>
+      <stop offset="100%" stop-color="#DC221E"/>
+    </linearGradient>
+    <linearGradient id="winBgGrad" x1="96" y1="216" x2="928" y2="808" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#151D2A"/>
+      <stop offset="100%" stop-color="#0B101B"/>
+    </linearGradient>
+    <linearGradient id="rmTextGrad" x1="0" y1="0" x2="182" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2E8F0"/>
+    </linearGradient>
+    <linearGradient id="mTextGrad" x1="210" y1="0" x2="408" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7DD3FC"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 保留深色圆角底板，窗口居中放大，不再绘制底部堆叠。 -->
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bgGrad)"/>
+  <rect x="36" y="36" width="952" height="952" rx="212" fill="none" stroke="url(#borderGrad)" stroke-width="8"/>
+  <circle cx="512" cy="520" r="396" fill="#1E293B" opacity="0.45"/>
+
+  <!-- 窗口主体为 832×592，RM 与正文区域上下各留 72，左右约留 94。 -->
+  <rect x="96" y="234" width="832" height="592" rx="112" fill="#05070B" opacity="0.35"/>
+  <rect x="96" y="216" width="832" height="592" rx="112" fill="url(#winBgGrad)"/>
+  <path d="M208 216 H816 A112 112 0 0 1 928 328 V360 H96 V328 A112 112 0 0 1 208 216 Z" fill="url(#headerGrad)"/>
+  <rect x="96" y="216" width="832" height="592" rx="112" fill="none" stroke="#F8FAFC" stroke-width="12"/>
+
+  <!-- 标题栏保留三个控制圆点与终端提示符。 -->
+  <circle cx="184" cy="288" r="18" fill="#FFFFFF" opacity="0.95"/>
+  <circle cx="248" cy="288" r="18" fill="#FECACA" opacity="0.85"/>
+  <circle cx="312" cy="288" r="18" fill="#FCA5A5" opacity="0.75"/>
+  <path d="M750 267 L780 288 L750 309" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M801 309 H840" fill="none" stroke="#FFFFFF" stroke-width="12" stroke-linecap="round"/>
+
+  <!-- 保留原有 RM 几何字形，等比放大，避免文字依赖系统字体。 -->
+  <g transform="translate(189 432) scale(1.5833333333)">
+    <path d="M0 0 H106 C148 0 178 22 178 59 C178 88 160 108 132 115 L182 192 H128 L83 120 H48 V192 H0 Z
+             M48 38 V84 H100 C119 84 130 75 130 61 C130 47 119 38 100 38 Z" fill="url(#rmTextGrad)"/>
+    <path d="M210 192 V0 H258 L309 98 L360 0 H408 V192 H362 V82 L322 160 H296 L256 82 V192 Z" fill="url(#mTextGrad)"/>
+  </g>
+</svg>
