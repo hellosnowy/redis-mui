@@ -144,7 +144,7 @@ func actionButtonIconForLabel(label string) (iconName, displayLabel string) {
 		return "copy", trimmed
 	case strings.HasPrefix(trimmed, "清空") || strings.HasPrefix(trimmed, "清除") || lower == "clear":
 		return "eraser", trimmed
-	case strings.HasPrefix(trimmed, "删除") || strings.HasPrefix(trimmed, "正在删除") || strings.HasPrefix(trimmed, "批量删") || strings.HasPrefix(trimmed, "删") || strings.HasPrefix(trimmed, "移除") || lower == "delete" || lower == "remove":
+	case strings.HasPrefix(trimmed, "删除") || strings.HasPrefix(trimmed, "确认删除") || strings.HasPrefix(trimmed, "正在删除") || strings.HasPrefix(trimmed, "批量删") || strings.HasPrefix(trimmed, "删") || strings.HasPrefix(trimmed, "移除") || lower == "delete" || lower == "remove":
 		return "trash", trimmed
 	case strings.HasPrefix(trimmed, "刷新") || strings.HasPrefix(trimmed, "重试") || lower == "refresh" || lower == "retry":
 		return "refresh", trimmed

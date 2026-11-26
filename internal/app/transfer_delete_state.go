@@ -47,6 +47,23 @@ type TransferDeleteState struct {
 	BatchDeletePreviewClient *redis.ClientWrapper
 	// BatchDeletePreviewPartial 表示 SCAN 返回了非零游标，预览仅包含本批次。
 	BatchDeletePreviewPartial bool
+
+	// ShowSingleDeleteModal 控制单个 Key 删除确认弹窗。
+	ShowSingleDeleteModal bool
+	// SingleDeleteConnID 是待删除 Key 所属的连接 ID。
+	SingleDeleteConnID string
+	// SingleDeleteKey 是待删除的完整 Key 名称。
+	SingleDeleteKey string
+	// SingleDeleteDB 是打开确认弹窗时连接选中的 Redis DB。
+	SingleDeleteDB int
+	// SingleDeleteClient 标记打开确认弹窗时的客户端会话。
+	SingleDeleteClient *redis.ClientWrapper
+	// SingleDeleteError 保存单键删除弹窗内的局部错误。
+	SingleDeleteError string
+	// SingleDeleteBusy 表示正在异步执行单键删除。
+	SingleDeleteBusy bool
+	// SingleDeleteGeneration 用于丢弃旧弹窗对应的异步结果。
+	SingleDeleteGeneration uint64
 }
 
 // batchPreviewValid 确认预览仍属于当前弹窗、连接会话、数据库和匹配模式。

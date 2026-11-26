@@ -82,7 +82,7 @@ func (app *Application) syncNativeMenu() {
 
 // hasOpenModal 为原生菜单和窗口内对话框复用同一个模态边界。
 func (app *Application) hasOpenModal() bool {
-	return app.ShowConnModal || app.ShowNewKeyModal || app.ShowImportExportModal || app.ShowBatchDeleteModal
+	return app.ShowConnModal || app.ShowNewKeyModal || app.ShowImportExportModal || app.ShowBatchDeleteModal || app.ShowSingleDeleteModal
 }
 
 // openInstanceTool 为工具栏和系统菜单复用在线检查与入口行为。

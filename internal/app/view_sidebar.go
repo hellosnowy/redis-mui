@@ -329,15 +329,15 @@ func (app *Application) renderTreeKeyList(c *ui.Context, pal Palette, cfg model.
 		node := row.Node
 		indentPx := float32(node.Depth * 14)
 
-		ui.Row(c).
-			FillWidth().
-			PaddingStart(indentPx + 4).
-			PaddingEnd(4).
-			PaddingY(4).
-			AlignItems(ui.Center).
-			Justify(ui.SpaceBetween).
-			Children(func() {
-				if row.IsFolder {
+		if row.IsFolder {
+			ui.Row(c).
+				FillWidth().
+				PaddingStart(indentPx + 4).
+				PaddingEnd(4).
+				PaddingY(4).
+				AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).
+				Children(func() {
 					arrow := "▶"
 					if row.Expanded {
 						arrow = "▼"
@@ -365,18 +365,37 @@ func (app *Application) renderTreeKeyList(c *ui.Context, pal Palette, cfg model.
 							app.OpenBatchDeleteModal(cfg.ID, pattern)
 						}
 					})
-				} else {
-					// 叶子键节点：点击加载详情标签页
-					if ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, node.Name).
-							FontSize(12).
-							TextColor(pal.TextPrimary).
-							SingleLine()
-					}).Clicked() {
-						app.OpenAndLoadKeyTab(cfg.ID, node.FullPath)
+				})
+		} else {
+			// 叶子键节点：左键加载详情标签页，右键打开上下文菜单支持复制与删除 Key
+			leafRow := ui.Row(c).
+				FillWidth().
+				PaddingStart(indentPx + 4).
+				PaddingEnd(4).
+				PaddingY(4).
+				Gap(6).
+				AlignItems(ui.Center).
+				Justify(ui.SpaceBetween).
+				Children(func() {
+					ui.Text(c, node.Name).
+						FontSize(12).
+						TextColor(pal.TextPrimary).
+						SingleLine()
+				}).
+				ContextMenu(func(m *ui.Menu) {
+					if m.Item("复制键名").Chosen() {
+						c.WriteClipboard(node.FullPath)
+						c.Toast("已复制 Key 名称到剪贴板")
 					}
-				}
-			})
+					m.Separator()
+					if m.Item("删除 Key").Danger().Disabled(rt.Connecting || cfg.ReadOnly).Chosen() {
+						app.OpenSingleDeleteModal(cfg.ID, node.FullPath)
+					}
+				})
+			if leafRow.Clicked() {
+				app.OpenAndLoadKeyTab(cfg.ID, node.FullPath)
+			}
+		}
 	}).Grow(1).FillWidth()
 }
 
@@ -390,7 +409,7 @@ func (app *Application) renderFlatKeyList(c *ui.Context, pal Palette, cfg model.
 			return
 		}
 		k := keys[i]
-		if ui.Row(c).
+		keyRow := ui.Row(c).
 			FillWidth().
 			PaddingX(6).
 			PaddingY(4).
@@ -401,7 +420,18 @@ func (app *Application) renderFlatKeyList(c *ui.Context, pal Palette, cfg model.
 					FontSize(12).
 					TextColor(pal.TextPrimary).
 					SingleLine()
-			}).Clicked() {
+			}).
+			ContextMenu(func(m *ui.Menu) {
+				if m.Item("复制键名").Chosen() {
+					c.WriteClipboard(k)
+					c.Toast("已复制 Key 名称到剪贴板")
+				}
+				m.Separator()
+				if m.Item("删除 Key").Danger().Disabled(rt.Connecting || cfg.ReadOnly).Chosen() {
+					app.OpenSingleDeleteModal(cfg.ID, k)
+				}
+			})
+		if keyRow.Clicked() {
 			app.OpenAndLoadKeyTab(cfg.ID, k)
 		}
 	}).Grow(1).FillWidth().Changed() {

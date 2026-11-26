@@ -142,6 +142,25 @@ func (app *Application) OpenBatchDeleteModal(connID string, defaultPattern strin
 	app.previewBatchDeleteKeysAsync()
 }
 
+// OpenSingleDeleteModal 打开单个 Redis Key 的删除确认弹窗
+func (app *Application) OpenSingleDeleteModal(connID string, key string) {
+	if app.SingleDeleteBusy || key == "" {
+		return
+	}
+	app.SingleDeleteGeneration++
+	app.SingleDeleteError = ""
+	app.SingleDeleteBusy = false
+	app.SingleDeleteConnID = connID
+	app.SingleDeleteKey = key
+	app.SingleDeleteDB = -1
+	app.SingleDeleteClient = nil
+	if rt, ok := app.Runtimes[connID]; ok && rt.Client != nil {
+		app.SingleDeleteDB = rt.Client.CurrentDB
+		app.SingleDeleteClient = rt.Client
+	}
+	app.ShowSingleDeleteModal = true
+}
+
 // renderModals 统一检查并渲染当前激活的模态对话框
 func (app *Application) renderModals(c *ui.Context, pal Palette) {
 	if app.ShowConnModal {
@@ -155,6 +174,9 @@ func (app *Application) renderModals(c *ui.Context, pal Palette) {
 	}
 	if app.ShowBatchDeleteModal {
 		app.renderBatchDeleteModal(c, pal)
+	}
+	if app.ShowSingleDeleteModal {
+		app.renderSingleDeleteModal(c, pal)
 	}
 }
 

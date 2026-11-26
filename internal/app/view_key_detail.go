@@ -221,11 +221,16 @@ func (app *Application) renderKeyMetadataBar(c *ui.Context, pal Palette, tab *Wo
 		Padding(14).
 		Gap(10).
 		Children(func() {
-			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-				RenderTypeBadge(c, d.Type)
-				ui.Text(c, "键元数据").FontSize(14).Bold().TextColor(pal.TextPrimary)
-				if readOnly {
-					ui.Text(c, "只读连接").FontSize(11).TextColor(pal.Warning)
+			ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Children(func() {
+				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+					RenderTypeBadge(c, d.Type)
+					ui.Text(c, "键元数据").FontSize(14).Bold().TextColor(pal.TextPrimary)
+					if readOnly {
+						ui.Text(c, "只读连接").FontSize(11).TextColor(pal.Warning)
+					}
+				})
+				if actionButton(c, "删除 Key").TextColor(pal.Danger).Disabled(readOnly).Clicked() {
+					app.OpenSingleDeleteModal(tab.ConnID, d.Key)
 				}
 			})
 
@@ -245,10 +250,6 @@ func (app *Application) renderKeyMetadataBar(c *ui.Context, pal Palette, tab *Wo
 					}
 					if actionButton(c, "刷新").Clicked() {
 						app.ReloadKeyTabAsync(tab)
-					}
-					ui.Spacer(c)
-					if actionButton(c, "删除 Key").TextColor(pal.Danger).Disabled(readOnly).Clicked() {
-						app.deleteSingleKeyAsync(tab, d.Key)
 					}
 				}).Grow(1).Basis(180).MinWidth(180).Label("键操作")
 
@@ -363,14 +364,13 @@ func (app *Application) renderHashEditor(c *ui.Context, pal Palette, tab *Worksp
 		Children(func() {
 			ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 				ui.Text(c, "Hash 字段 · "+strconv.Itoa(len(d.HashItems))).FontSize(13).Bold().TextColor(pal.TextPrimary)
-				ui.Field(c, "搜索字段", func() {
-					if ui.TextInput(c, &tab.SubFilterInput).
-						Placeholder("HSCAN 搜索字段名 (例如 profile*)").
-						Width(240).
-						Submitted() {
-						app.ReloadKeyTabAsync(tab)
-					}
-				})
+				if ui.TextInput(c, &tab.SubFilterInput).
+					Label("搜索字段").
+					Placeholder("HSCAN 搜索字段名 (例如 profile*)").
+					Width(240).
+					Submitted() {
+					app.ReloadKeyTabAsync(tab)
+				}
 				if actionButton(c, "过滤字段").Clicked() {
 					app.ReloadKeyTabAsync(tab)
 				}
@@ -881,28 +881,6 @@ func (app *Application) updateTTLAsync(tab *WorkspaceTab, key string, ttlSec int
 				return
 			}
 			app.ReloadKeyTabAsync(tab)
-		})
-	}()
-}
-
-// deleteSingleKeyAsync 异步删除当前标签页对应的 Key 并关闭标签页
-func (app *Application) deleteSingleKeyAsync(tab *WorkspaceTab, key string) {
-	rt := app.ensureRuntime(tab.ConnID)
-	if !rt.Connected || rt.Client == nil {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		_, err := rt.Client.DeleteKeys(ctx, key)
-		app.RunUI(func() {
-			if err != nil {
-				tab.ErrorMsg = err.Error()
-				return
-			}
-			app.CloseTabByID(tab.ID)
-			app.ScanKeysAsync(tab.ConnID, true, false)
-			app.SetStatus("已删除键 [%s]", key)
 		})
 	}()
 }
