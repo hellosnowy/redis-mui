@@ -2,7 +2,7 @@
   "name": "Redis-MUI",
   "slug": "redis-mui",
   "identifier": "com.mygo.redismui",
-  "version": "0.1.0",
+  "version": "0.0.3",
   "license": "MIT",
   "icon": "resources/icon.png",
   "main": ".",

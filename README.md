@@ -4,7 +4,7 @@
 
 ## 项目简介
 
-Redis-MUI 旨在提供 Redis Desktop Manager 的桌面端操作体验，无需 Electron 或 WebView 运行时，直接通过 Go 编译为原生桌面应用。
+Redis-MUI 旨在提供 Redis Desktop Manager/DBX 的桌面端操作体验，无需 Electron 或 WebView 运行时，直接通过 Go 编译为原生桌面应用。
 
 ### 主要特性
 

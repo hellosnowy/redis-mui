@@ -2,10 +2,11 @@ package app
 
 import (
 	"context"
-	"github.com/egoist/mygo/ui"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/egoist/mygo/ui"
 	"redis-mui/internal/config"
 )
 
@@ -24,10 +25,10 @@ func TestNativeMenuState(t *testing.T) {
 		}
 	}
 	app.openInstanceTool(TabKindCLI)
-	if len(app.Tabs) != 0 {
+	if len(app.Tabs.Peek()) != 0 {
 		t.Fatal("离线时不应打开实例标签")
 	}
-	app.ensureRuntime(app.ActiveConnID).Connected = true
+	app.ensureRuntime(app.ActiveConnID.Peek()).Connected.Set(true)
 	app.openInstanceTool(TabKindCLI)
 	app.syncNativeMenu()
 	for _, id := range []string{"new-key", "status", "cli", "pubsub", "slowlog", "close-tab", "close-all"} {
@@ -36,9 +37,11 @@ func TestNativeMenuState(t *testing.T) {
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	app.Tabs = append(app.Tabs, &WorkspaceTab{ID: "subscription", CancelPubSub: cancel})
+	subTab := NewWorkspaceTab("subscription", "", TabKindPubSub, "", "")
+	subTab.CancelPubSub = cancel
+	app.Tabs.Set(append(slices.Clone(app.Tabs.Peek()), subTab))
 	app.closeAllTabs()
-	if ctx.Err() == nil || len(app.Tabs) != 0 {
+	if ctx.Err() == nil || len(app.Tabs.Peek()) != 0 {
 		t.Fatal("关闭全部标签应同时取消订阅")
 	}
 	app.syncNativeMenu()
@@ -46,6 +49,7 @@ func TestNativeMenuState(t *testing.T) {
 		t.Fatal("关闭标签不应禁用在线实例工具")
 	}
 	app.Store.Config.Connections[0].ReadOnly = true
+	app.syncConnections()
 	app.syncNativeMenu()
 	if app.nativeMenu.ItemByID("new-key").IsEnabled() || !app.nativeMenu.ItemByID("cli").IsEnabled() {
 		t.Fatal("只读连接应禁用新建 Key 菜单并保留实例工具")
@@ -72,23 +76,25 @@ func TestGlobalActionsUseMenus(t *testing.T) {
 	}
 	menu := app.buildNativeMenu()
 	menu.ItemByID("new").Click(nil, nil)
-	if !app.ShowConnModal {
+	if !app.ShowConnModal.Peek() {
 		t.Fatal("菜单新建连接不可用")
 	}
-	app.ShowConnModal = false
+	app.ShowConnModal.Set(false)
 	menu.ItemByID("import").Click(nil, nil)
-	if !app.ShowImportExportModal {
+	if !app.ShowImportExportModal.Peek() {
 		t.Fatal("菜单导入导出不可用")
 	}
-	app.ShowImportExportModal = false
-	dark := app.DarkMode
+	app.ShowImportExportModal.Set(false)
+	dark := app.DarkMode.Peek()
 	menu.ItemByID("theme").Click(nil, nil)
-	if app.DarkMode == dark {
+	if app.DarkMode.Peek() == dark {
 		t.Fatal("菜单主题切换不可用")
 	}
 	menu.ItemByID("logs").Click(nil, nil)
-	if len(app.Tabs) != 1 || app.Tabs[0].Kind != TabKindExecLog {
+	tabs := app.Tabs.Peek()
+	if len(tabs) != 1 || tabs[0].Kind != TabKindExecLog {
 		t.Fatal("菜单命令日志不可用")
 	}
 	saveTestScreenshot(t, tester, "menu_only_workspace.png")
+	assertNoReactiveIssues(t, tester)
 }

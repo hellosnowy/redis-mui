@@ -29,7 +29,7 @@ func (app *Application) buildNativeMenu() *mygo.Menu {
 			{Label: "粘贴", Role: mygo.RolePaste}, {Label: "全选", Role: mygo.RoleSelectAll},
 		}},
 		{Label: "工具", Submenu: []*mygo.MenuItem{
-			action("new-key", "新建 Key…", "CmdOrCtrl+Shift+N", func() { app.OpenNewKeyModal(app.ActiveConnID, "") }),
+			action("new-key", "新建 Key…", "CmdOrCtrl+Shift+N", func() { app.OpenNewKeyModal(app.ActiveConnID.Peek(), "") }),
 			mygo.Separator(),
 			action("status", "实例监控", "CmdOrCtrl+1", func() { app.openInstanceTool(TabKindStatus) }),
 			action("cli", "CLI 控制台", "CmdOrCtrl+2", func() { app.openInstanceTool(TabKindCLI) }),
@@ -42,8 +42,10 @@ func (app *Application) buildNativeMenu() *mygo.Menu {
 			action("theme", "切换深色 / 浅色主题", "CmdOrCtrl+T", app.ToggleTheme),
 			mygo.Separator(),
 			action("close-tab", "关闭当前标签", "CmdOrCtrl+W", func() {
-				if app.ActiveTabIdx >= 0 && app.ActiveTabIdx < len(app.Tabs) {
-					app.CloseTabByID(app.Tabs[app.ActiveTabIdx].ID)
+				tabs := app.Tabs.Peek()
+				idx := app.ActiveTabIdx.Peek()
+				if idx >= 0 && idx < len(tabs) {
+					app.CloseTabByID(tabs[idx].ID)
 				}
 			}),
 			action("close-all", "关闭全部标签", "CmdOrCtrl+Shift+W", app.closeAllTabs),
@@ -51,13 +53,18 @@ func (app *Application) buildNativeMenu() *mygo.Menu {
 	})
 }
 
-// syncNativeMenu 仅在状态变化时更新系统菜单，避免每帧重建原生菜单。
+// syncNativeMenu 仅在状态变化时更新系统菜单，避免无谓更新原生菜单。
 func (app *Application) syncNativeMenu() {
 	if app.nativeMenu == nil {
 		return
 	}
-	rt := app.Runtimes[app.ActiveConnID]
-	connected := rt != nil && rt.Connected
+	connID := app.ActiveConnID.Get()
+	rt := app.Runtimes[connID]
+	connected := rt != nil && rt.Connected.Get()
+	connecting := rt != nil && rt.Connecting.Get()
+	_ = app.ConnectionsVersion.Get()
+	tabsCount := len(app.Tabs.Get())
+	newKeyBusy := app.NewKeyBusy.Get()
 	modalOpen := app.hasOpenModal()
 	for _, id := range []string{"new", "import", "new-key", "status", "cli", "pubsub", "slowlog", "logs", "close-tab", "close-all"} {
 		enabled := connected && !modalOpen
@@ -65,14 +72,14 @@ func (app *Application) syncNativeMenu() {
 			enabled = !modalOpen
 		}
 		if id == "close-tab" || id == "close-all" {
-			enabled = len(app.Tabs) > 0 && !modalOpen
+			enabled = tabsCount > 0 && !modalOpen
 		}
 		if id == "logs" {
 			enabled = !modalOpen
 		}
 		if id == "new-key" {
-			cfg, ok := app.findConnectionConfig(app.ActiveConnID)
-			enabled = connected && ok && !cfg.ReadOnly && !rt.Connecting && !app.NewKeyBusy && !modalOpen
+			cfg, ok := app.findConnectionConfig(connID)
+			enabled = connected && ok && !cfg.ReadOnly && !connecting && !newKeyBusy && !modalOpen
 		}
 		if item := app.nativeMenu.ItemByID(id); item != nil && item.IsEnabled() != enabled {
 			item.SetEnabled(enabled)
@@ -82,34 +89,39 @@ func (app *Application) syncNativeMenu() {
 
 // hasOpenModal 为原生菜单和窗口内对话框复用同一个模态边界。
 func (app *Application) hasOpenModal() bool {
-	return app.ShowConnModal || app.ShowNewKeyModal || app.ShowImportExportModal || app.ShowBatchDeleteModal || app.ShowSingleDeleteModal
+	return app.ShowConnModal.Get() ||
+		app.ShowNewKeyModal.Get() ||
+		app.ShowImportExportModal.Get() ||
+		app.ShowBatchDeleteModal.Get() ||
+		app.ShowSingleDeleteModal.Get()
 }
 
 // openInstanceTool 为工具栏和系统菜单复用在线检查与入口行为。
 func (app *Application) openInstanceTool(kind TabKind) {
-	rt := app.Runtimes[app.ActiveConnID]
-	if rt == nil || !rt.Connected {
+	connID := app.ActiveConnID.Peek()
+	rt := app.Runtimes[connID]
+	if rt == nil || !rt.Connected.Peek() {
 		return
 	}
 	switch kind {
 	case TabKindStatus:
-		app.RefreshServerStatusAsync(app.ActiveConnID)
+		app.RefreshServerStatusAsync(connID)
 	case TabKindCLI:
-		app.OpenCLITab(app.ActiveConnID)
+		app.OpenCLITab(connID)
 	case TabKindPubSub:
-		app.OpenPubSubTab(app.ActiveConnID)
+		app.OpenPubSubTab(connID)
 	case TabKindSlowLog:
-		app.OpenSlowLogTab(app.ActiveConnID)
+		app.OpenSlowLogTab(connID)
 	}
 }
 
 // closeAllTabs 同步释放订阅，与工作区关闭全部操作保持一致。
 func (app *Application) closeAllTabs() {
-	for _, tab := range app.Tabs {
+	for _, tab := range app.Tabs.Peek() {
 		if tab.CancelPubSub != nil {
 			tab.CancelPubSub()
 		}
 	}
-	app.Tabs = nil
-	app.ActiveTabIdx = 0
+	app.Tabs.Set(nil)
+	app.ActiveTabIdx.Set(0)
 }

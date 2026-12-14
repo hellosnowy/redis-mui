@@ -27,36 +27,93 @@ func TestUtilityViewsAcrossThemesAndWindowSizes(t *testing.T) {
 				conn := app.Store.Config.Connections[0]
 				connID := conn.ID
 				rt := app.ensureRuntime(connID)
-				rt.Connected = true
+				rt.Connected.Set(true)
 				rt.Client = nil
 
+				// All fixtures use a connected runtime with no Client. Rendering and
+				// the local actions below cannot contact Redis or write remote data.
+				prefix := fmt.Sprintf("utility_%s_%dx%d_", theme.name, size[0], size[1])
+
+				// 1. CLI 控制台（替换模式打开）
 				app.OpenCLITab(connID)
-				cli := app.Tabs[app.ActiveTabIdx]
-				cli.CLIOutputLines = []string{"# fixture output", "> PING", "PONG"}
+				if len(app.Tabs.Peek()) != 1 {
+					t.Fatalf("替换模式下预期仅有 1 个活动视图，实际 %d", len(app.Tabs.Peek()))
+				}
+				cli := app.Tabs.Peek()[0]
+				cli.CLIOutputLines.Set([]string{"# fixture output", "> PING", "PONG"})
 				app.executeCLICommandAsync(cli, "GET fixture:missing")
-				if !strings.Contains(strings.Join(cli.CLIOutputLines, "\n"), "(error) Redis 连接未就绪") {
+				if !strings.Contains(strings.Join(cli.CLIOutputLines.Peek(), "\n"), "(error) Redis 连接未就绪") {
 					t.Fatal("nil-client fixture did not produce the local CLI error output")
 				}
 
-				app.OpenPubSubTab(connID)
-				pubsub := app.Tabs[app.ActiveTabIdx]
-				pubsub.PubSubPattern = "fixture:*"
-				pubsub.PublishChannel = "fixture:events"
-				pubsub.PublishPayload = `{"event":"ready"}`
-				pubsub.PubSubMessages = []model.PubSubMessage{{
-					Time: "09:30:00.001", Channel: "fixture:events", Pattern: "fixture:*", Payload: `{"event":"ready"}`,
-				}}
-				pubsub.PubSubSelectedRow = 0
+				tester := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
+				if !tester.HasText("CLI 控制台") || !tester.HasText("(error) Redis 连接未就绪") || !tester.HasText("PONG") {
+					t.Fatal("CLI heading, simulated output, or local error was not rendered")
+				}
+				requireNamedTextField(t, tester, "Redis 命令 / DB0", "")
+				saveTestScreenshot(t, tester, prefix+"cli.png")
 
+				clickNamedButtonContaining(t, tester, "上一条")
+				if cli.CLICommandInput.Peek() != "GET fixture:missing" {
+					t.Fatalf("CLI history recall returned %q", cli.CLICommandInput.Peek())
+				}
+				requireNamedTextField(t, tester, "Redis 命令 / DB0", "GET fixture:missing")
+				clickNamedButtonContaining(t, tester, "清空", "输出")
+				if len(cli.CLIOutputLines.Peek()) != 0 {
+					t.Fatalf("CLI local clear left output lines: %v", cli.CLIOutputLines.Peek())
+				}
+
+				// 2. Pub/Sub（替换 CLI 视图）
+				app.OpenPubSubTab(connID)
+				if len(app.Tabs.Peek()) != 1 {
+					t.Fatalf("打开 Pub/Sub 后未替换旧视图，当前数量=%d", len(app.Tabs.Peek()))
+				}
+				pubsub := app.Tabs.Peek()[0]
+				pubsub.PubSubPattern.Set("fixture:*")
+				pubsub.PublishChannel.Set("fixture:events")
+				pubsub.PublishPayload.Set(`{"event":"ready"}`)
+				pubsub.PubSubMessages.Set([]model.PubSubMessage{{
+					Time: "09:30:00.001", Channel: "fixture:events", Pattern: "fixture:*", Payload: `{"event":"ready"}`,
+				}})
+				pubsub.PubSubSelectedRow.Set(0)
+				tester.Frame()
+
+				if !tester.HasText("Pub/Sub") || !tester.HasText("fixture:events") {
+					t.Fatal("Pub/Sub heading or simulated message was not rendered")
+				}
+				requireNamedTextField(t, tester, "订阅模式", "fixture:*")
+				requireNamedTextField(t, tester, "目标频道", "fixture:events")
+				requireNamedTextField(t, tester, "消息正文", `{"event":"ready"}`)
+				requireNamedTextField(t, tester, "消息详情", `{"event":"ready"}`)
+				saveTestScreenshot(t, tester, prefix+"pubsub.png")
+
+				clickNamedButtonContaining(t, tester, "清空", "消息")
+				if len(pubsub.PubSubMessages.Peek()) != 0 || pubsub.PubSubSelectedRow.Peek() != -1 {
+					t.Fatalf("Pub/Sub clear left messages=%d selected=%d", len(pubsub.PubSubMessages.Peek()), pubsub.PubSubSelectedRow.Peek())
+				}
+
+				// 3. 慢查询日志（替换 Pub/Sub 视图）
 				app.OpenSlowLogTab(connID)
-				slowlog := app.Tabs[app.ActiveTabIdx]
-				slowlog.SlowLogCountInput = "16"
-				slowlog.SlowLogs = []model.SlowLogItem{{
+				if len(app.Tabs.Peek()) != 1 {
+					t.Fatalf("打开 SlowLog 后未替换旧视图，当前数量=%d", len(app.Tabs.Peek()))
+				}
+				slowlog := app.Tabs.Peek()[0]
+				slowlog.SlowLogCountInput.Set("16")
+				slowlog.SlowLogs.Set([]model.SlowLogItem{{
 					ID: 42, Timestamp: "2026-11-15 09:29:58", DurationMicros: 125000,
 					Command: "HGETALL fixture:slow", ClientAddr: "127.0.0.1:50000", ClientName: "ui-fixture",
-				}}
-				slowlog.SelectedRow = 0
+				}})
+				slowlog.SelectedRow.Set(0)
+				tester.Frame()
 
+				if !tester.HasText("慢查询日志") || !tester.HasText("HGETALL fixture:slow") {
+					t.Fatal("SlowLog heading or simulated record was not rendered")
+				}
+				requireNamedTextField(t, tester, "读取条数", "16")
+				requireNamedTextField(t, tester, "命令详情", "HGETALL fixture:slow")
+				saveTestScreenshot(t, tester, prefix+"slowlog.png")
+
+				// 4. 命令日志（替换 SlowLog 视图）
 				app.LogCollector.Append(model.ExecLogEntry{
 					Time: "09:29:59.000", ConnName: conn.Name, DB: 0, Command: "PING", DurationMs: 0.25,
 				})
@@ -65,84 +122,40 @@ func TestUtilityViewsAcrossThemesAndWindowSizes(t *testing.T) {
 					Error: "ERR simulated fixture failure",
 				})
 				app.OpenExecLogTab()
-				execLog := app.Tabs[app.ActiveTabIdx]
-				execLog.SelectedRow = 0
-
-				// All fixtures use a connected runtime with no Client. Rendering and
-				// the local actions below cannot contact Redis or write remote data.
-				tester := ui.NewTester(app.View, size[0], size[1])
-				prefix := fmt.Sprintf("utility_%s_%dx%d_", theme.name, size[0], size[1])
-
-				for idx, tab := range app.Tabs {
-					app.ActiveTabIdx = idx
-					tester.Frame()
-					switch tab.Kind {
-					case TabKindCLI:
-						if !tester.HasText("CLI 控制台") || !tester.HasText("(error) Redis 连接未就绪") || !tester.HasText("PONG") {
-							t.Fatal("CLI heading, simulated output, or local error was not rendered")
-						}
-						requireNamedTextField(t, tester, "Redis 命令 / DB0", "")
-						saveTestScreenshot(t, tester, prefix+"cli.png")
-
-						clickNamedButtonContaining(t, tester, "上一条")
-						if cli.CLICommandInput != "GET fixture:missing" {
-							t.Fatalf("CLI history recall returned %q", cli.CLICommandInput)
-						}
-						requireNamedTextField(t, tester, "Redis 命令 / DB0", "GET fixture:missing")
-						clickNamedButtonContaining(t, tester, "清空", "输出")
-						if len(cli.CLIOutputLines) != 0 {
-							t.Fatalf("CLI local clear left output lines: %v", cli.CLIOutputLines)
-						}
-					case TabKindPubSub:
-						if !tester.HasText("Pub/Sub") || !tester.HasText("fixture:events") {
-							t.Fatal("Pub/Sub heading or simulated message was not rendered")
-						}
-						requireNamedTextField(t, tester, "订阅模式", "fixture:*")
-						requireNamedTextField(t, tester, "目标频道", "fixture:events")
-						requireNamedTextField(t, tester, "消息正文", `{"event":"ready"}`)
-						requireNamedTextField(t, tester, "消息详情", `{"event":"ready"}`)
-						saveTestScreenshot(t, tester, prefix+"pubsub.png")
-
-						clickNamedButtonContaining(t, tester, "清空", "消息")
-						if len(pubsub.PubSubMessages) != 0 || pubsub.PubSubSelectedRow != -1 {
-							t.Fatalf("Pub/Sub clear left messages=%d selected=%d", len(pubsub.PubSubMessages), pubsub.PubSubSelectedRow)
-						}
-					case TabKindSlowLog:
-						if !tester.HasText("慢查询日志") || !tester.HasText("HGETALL fixture:slow") {
-							t.Fatal("SlowLog heading or simulated record was not rendered")
-						}
-						requireNamedTextField(t, tester, "读取条数", "16")
-						requireNamedTextField(t, tester, "命令详情", "HGETALL fixture:slow")
-						saveTestScreenshot(t, tester, prefix+"slowlog.png")
-					case TabKindExecLog:
-						if !tester.HasText("命令日志") {
-							t.Fatal("execution log heading was not rendered")
-						}
-						requireNamedTextField(t, tester, "筛选命令或连接", "")
-						requireNamedTextField(t, tester, "日志详情", "SET fixture:key value\n错误: ERR simulated fixture failure")
-						saveTestScreenshot(t, tester, prefix+"execlog.png")
-
-						field, ok := tester.AccessByRole(ui.RoleTextField, "筛选命令或连接")
-						if !ok {
-							t.Fatal("execution log filter was not accessible")
-						}
-						tester.ClickAt(field.Bounds.X+field.Bounds.W/2, field.Bounds.Y+field.Bounds.H/2)
-						tester.Type("SET")
-						tester.Frame()
-						requireNamedTextField(t, tester, "筛选命令或连接", "SET")
-						if !tester.HasText("SET fixture:key value") || tester.HasText("PING") {
-							t.Fatal("execution log filter did not limit visible rows to the matching command")
-						}
-						clickNamedButtonContaining(t, tester, "清除", "筛选")
-						if execLog.ExecLogFilter != "" || !tester.HasText("PING") {
-							t.Fatal("execution log clear-filter action did not restore all rows")
-						}
-						clickNamedButtonContaining(t, tester, "清空", "日志")
-						if len(app.LogCollector.Snapshot()) != 0 {
-							t.Fatal("execution log clear action left collector entries")
-						}
-					}
+				if len(app.Tabs.Peek()) != 1 {
+					t.Fatalf("打开 ExecLog 后未替换旧视图，当前数量=%d", len(app.Tabs.Peek()))
 				}
+				execLog := app.Tabs.Peek()[0]
+				execLog.SelectedRow.Set(0)
+				tester.Frame()
+
+				if !tester.HasText("命令日志") {
+					t.Fatal("execution log heading was not rendered")
+				}
+				requireNamedTextField(t, tester, "筛选命令或连接", "")
+				requireNamedTextField(t, tester, "日志详情", "SET fixture:key value\n错误: ERR simulated fixture failure")
+				saveTestScreenshot(t, tester, prefix+"execlog.png")
+
+				field, ok := tester.AccessByRole(ui.RoleTextField, "筛选命令或连接")
+				if !ok {
+					t.Fatal("execution log filter was not accessible")
+				}
+				tester.ClickAt(ui.Point{X: field.Bounds.X + field.Bounds.W/2, Y: field.Bounds.Y + field.Bounds.H/2})
+				tester.Type("SET")
+				tester.Frame()
+				requireNamedTextField(t, tester, "筛选命令或连接", "SET")
+				if !tester.HasText("SET fixture:key value") || tester.HasText("PING") {
+					t.Fatal("execution log filter did not limit visible rows to the matching command")
+				}
+				clickNamedButtonContaining(t, tester, "清除", "筛选")
+				if execLog.ExecLogFilter.Peek() != "" || !tester.HasText("PING") {
+					t.Fatal("execution log clear-filter action did not restore all rows")
+				}
+				clickNamedButtonContaining(t, tester, "清空", "日志")
+				if len(app.LogCollector.Snapshot()) != 0 {
+					t.Fatal("execution log clear action left collector entries")
+				}
+				assertNoReactiveIssues(t, tester)
 			})
 		}
 	}
@@ -190,22 +203,22 @@ func TestConnectionModalTabsKeepFieldsAndExposeFooter(t *testing.T) {
 				form.SentinelPassword = "sentinel-fixture-secret"
 				app.OpenEditConnectionModal(form)
 
-				tester := ui.NewTester(app.View, size[0], size[1])
+				tester := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
 				prefix := fmt.Sprintf("connection_%s_%dx%d_", theme.name, size[0], size[1])
 				for _, tab := range tabs {
-					app.ConnFormModalTab = tab.index
+					app.ConnFormModalTab.Set(tab.index)
 					tester.Frame()
 					field, ok := tester.AccessByRole(ui.RoleTextField, tab.field)
 					if !ok || field.Bounds.W <= 0 || field.Bounds.H <= 0 {
 						t.Fatalf("connection %s tab field %q is not accessible", tab.name, tab.field)
 					}
-					if !reflect.DeepEqual(app.ConnForm, form) {
+					if !reflect.DeepEqual(app.buildConnFormFromSignals(), form) {
 						t.Fatalf("switching to connection tab %q changed form values", tab.name)
 					}
 					saveTestScreenshot(t, tester, prefix+tab.name+".png")
 				}
 
-				app.ConnFormModalTab = 0
+				app.ConnFormModalTab.Set(0)
 				tester.Frame()
 				password, ok := tester.AccessByRole(ui.RoleTextField, "认证密码 (AUTH)")
 				if !ok || !password.Password {
@@ -215,14 +228,14 @@ func TestConnectionModalTabsKeepFieldsAndExposeFooter(t *testing.T) {
 					t.Fatal("Redis authentication password appears as visible text")
 				}
 
-				app.ConnFormModalTab = 1
+				app.ConnFormModalTab.Set(1)
 				tester.Frame()
 				sshPassword, ok := tester.AccessByRole(ui.RoleTextField, "登录密码")
 				if !ok || !sshPassword.Password || tester.HasText(form.SSH.Password) {
 					t.Fatal("SSH password is not accessible as a masked password field")
 				}
 
-				app.ConnFormModalTab = 3
+				app.ConnFormModalTab.Set(3)
 				tester.Frame()
 				sentinelPassword, ok := tester.AccessByRole(ui.RoleTextField, "Sentinel 节点密码 (可选)")
 				if !ok || !sentinelPassword.Password || tester.HasText(form.SentinelPassword) {
@@ -234,15 +247,16 @@ func TestConnectionModalTabsKeepFieldsAndExposeFooter(t *testing.T) {
 					t.Fatalf("connection modal cancel footer is not reachable within %dx%d: %+v", size[0], size[1], cancel.Bounds)
 				}
 				clickNamedButtonContaining(t, tester, "取消")
-				if app.ShowConnModal {
+				if app.ShowConnModal.Peek() {
 					t.Fatal("cancel left the connection modal open")
 				}
-				if !reflect.DeepEqual(app.ConnForm, form) {
+				if !reflect.DeepEqual(app.buildConnFormFromSignals(), form) {
 					t.Fatal("cancel discarded connection form values")
 				}
 				if !reflect.DeepEqual(app.Store.Config.Connections[0], storedBefore) {
 					t.Fatal("cancel modified the persisted connection configuration")
 				}
+				assertNoReactiveIssues(t, tester)
 			})
 		}
 	}

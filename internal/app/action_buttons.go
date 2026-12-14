@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,35 +59,77 @@ func loadActionButtonIcons() map[string]*ui.SVG {
 }
 
 // actionButton 为普通原生按钮添加语义图标，保留完整操作名称。
-func actionButton(c *ui.Context, label string) ui.Element {
-	return buildActionButton(c, label, false)
+func actionButton(label string) ui.Element {
+	return buildActionButton(label, false)
 }
 
 // primaryActionButton 复用 MyGo 主按钮的焦点、禁用与按压行为。
-func primaryActionButton(c *ui.Context, label string) ui.Element {
-	return buildActionButton(c, label, true)
+func primaryActionButton(label string) ui.Element {
+	return buildActionButton(label, true)
+}
+
+// dynamicActionButton 构建支持动态文案和动态语义图标的普通原生按钮。
+func dynamicActionButton(labelFn func() string) ui.Element {
+	return buildDynamicActionButton(labelFn, false)
+}
+
+// dynamicPrimaryActionButton 构建支持动态文案和动态语义图标的主操作按钮。
+func dynamicPrimaryActionButton(labelFn func() string) ui.Element {
+	return buildDynamicActionButton(labelFn, true)
 }
 
 // buildActionButton 组合原生按钮、图标和单行文字，不创建额外输入目标。
-func buildActionButton(c *ui.Context, label string, primary bool) ui.Element {
+func buildActionButton(label string, primary bool) ui.Element {
 	iconName, displayLabel := actionButtonIconForLabel(label)
 	var button ui.Element
 	if primary {
-		button = ui.PrimaryButton(c, "")
+		button = ui.PrimaryButton("")
 	} else {
-		button = ui.Button(c, "")
+		button = ui.Button("")
 	}
-	button = button.Label(label).Tooltip(label).Gap(6)
+	attrs := []s.Attr{s.Gap(6)}
 	if displayLabel == "" {
-		button = button.MinWidth(28).MinHeight(28)
+		attrs = append(attrs, s.MinWidth(28), s.MinHeight(28))
 	}
+	button = button.Label(label).Tooltip(label).Style(attrs...)
 	button.Children(func() {
 		if icon, ok := actionButtonIcons[iconName]; ok {
-			ui.Icon(c, icon).FontSize(14)
+			ui.Icon(icon).Style(s.FontSize(14))
 		}
 		if displayLabel != "" {
-			ui.Text(c, displayLabel).SingleLine()
+			ui.Text(displayLabel).Style(s.SingleLine(true))
 		}
+	})
+	return button
+}
+
+// buildDynamicActionButton 组合响应信号变化的图标与单行标签文本，同时保持单一按钮语义节点。
+func buildDynamicActionButton(labelFn func() string, primary bool) ui.Element {
+	var button ui.Element
+	if primary {
+		button = ui.PrimaryButton("")
+	} else {
+		button = ui.Button("")
+	}
+	button = button.Label(labelFn).Tooltip(labelFn).Style(s.Gap(6))
+	button.Children(func() {
+		ui.DynamicOn(func() string {
+			iconName, _ := actionButtonIconForLabel(labelFn())
+			return iconName
+		}, func(iconName string) {
+			if icon, ok := actionButtonIcons[iconName]; ok {
+				ui.Icon(icon).Style(s.FontSize(14))
+			}
+		})
+		ui.Show(func() bool {
+			_, displayLabel := actionButtonIconForLabel(labelFn())
+			return displayLabel != ""
+		}, func() {
+			ui.Text(func() string {
+				_, displayLabel := actionButtonIconForLabel(labelFn())
+				return displayLabel
+			}).Style(s.SingleLine(true))
+		})
 	})
 	return button
 }

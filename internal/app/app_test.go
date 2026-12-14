@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -12,6 +13,20 @@ import (
 	"redis-mui/internal/config"
 	"redis-mui/internal/model"
 )
+
+// assertNoReactiveIssues 校验测试渲染过程中不存在未跟踪读取、静态效应或所有权外写入
+func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Errorf("untracked reads: %v", u)
+	}
+	if s := tt.StaticEffects(); len(s) > 0 {
+		t.Errorf("static effects: %v", s)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Errorf("owned writes: %v", w)
+	}
+}
 
 // saveTestScreenshot 若设置了 REDIS_MUI_SCREENSHOT_DIR 环境变量，则将 Tester 渲染出的帧保存为 PNG 文件
 func saveTestScreenshot(t *testing.T, tester *ui.Tester, filename string) {
@@ -43,17 +58,17 @@ func TestNativeWorkspaceStates(t *testing.T) {
 					t.Fatal(err)
 				}
 				app := NewApplicationWithStore(store)
-				app.DarkMode = dark
-				tester := ui.NewTester(app.View, size[0], size[1])
+				app.DarkMode.Set(dark)
+				tester := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
 				if tester.HasText("Another Redis Desktop Manager") || !tester.HasText("开始管理 Redis") {
 					t.Fatal("欢迎页应显示连接引导且不包含旧说明")
 				}
 				prefix := fmt.Sprintf("%v_%d_", dark, size[0])
 				saveTestScreenshot(t, tester, prefix+"welcome.png")
 				connID := store.Config.Connections[0].ID
-				app.ensureRuntime(connID).Connected = true
+				app.ensureRuntime(connID).Connected.Set(true)
 				app.OpenExecLogTab()
-				app.CloseTabByID(app.Tabs[0].ID)
+				app.CloseTabByID(app.Tabs.Peek()[0].ID)
 				tester.Frame()
 				for _, label := range []string{"Status 监控", "CLI 控制台", "Pub/Sub", "慢查询日志"} {
 					if !tester.HasText(label) {
@@ -63,7 +78,8 @@ func TestNativeWorkspaceStates(t *testing.T) {
 				if err := tester.Click("CLI 控制台"); err != nil {
 					t.Fatal(err)
 				}
-				if len(app.Tabs) != 1 || app.Tabs[0].Kind != TabKindCLI {
+				tabs := app.Tabs.Peek()
+				if len(tabs) != 1 || tabs[0].Kind != TabKindCLI {
 					t.Fatal("CLI 工具未打开标签页")
 				}
 				saveTestScreenshot(t, tester, prefix+"cli.png")
@@ -73,9 +89,10 @@ func TestNativeWorkspaceStates(t *testing.T) {
 				if err := tester.Click("取消"); err != nil {
 					t.Fatal(err)
 				}
-				if app.ShowConnModal {
+				if app.ShowConnModal.Peek() {
 					t.Fatal("取消应关闭连接弹窗")
 				}
+				assertNoReactiveIssues(t, tester)
 			})
 		}
 	}
@@ -94,15 +111,15 @@ func TestApplicationUIRenderingAndInteractions(t *testing.T) {
 	rt := app.ensureRuntime(connID)
 
 	// 模拟已连接状态并注入测试键列表与 ServerStatus
-	rt.Connected = true
-	rt.DBCounts[0] = 5
-	rt.Keys = []string{
+	rt.Connected.Set(true)
+	rt.DBCounts.Set(map[int]int64{0: 5})
+	rt.Keys.Set([]string{
 		"user:1001:profile",
 		"user:1002:profile",
 		"session:token:abc",
 		"queue:jobs",
 		"leaderboard:global",
-	}
+	})
 	app.RebuildKeyTree(connID)
 
 	app.OpenOrUpdateStatusTab(store.Config.Connections[0], &model.ServerStatus{
@@ -142,46 +159,40 @@ func TestApplicationUIRenderingAndInteractions(t *testing.T) {
 		t.Fatal("Status 监控大盘中的 Redis 版本号未成功渲染")
 	}
 	saveTestScreenshot(t, tester, "1_status_dashboard.png")
-	tester.SetSize(980, 640)
+	tester.Resize(980, 640)
 	tester.Frame()
 	saveTestScreenshot(t, tester, "1_status_compact.png")
-	tester.Scroll(950, 400, 0, 400)
+	tester.Scroll(ui.Point{X: 950, Y: 400}, 0, 400)
 	tester.Frame()
 	saveTestScreenshot(t, tester, "1_status_compact_scrolled.png")
-	tester.SetSize(1400, 880)
+	tester.Resize(1400, 880)
 	tester.Frame()
 
 	// 验证模拟打开 Hash 类型 Key 详情编辑器并渲染
-	hashTab := &WorkspaceTab{
-		ID:               "key:test:hash",
-		Title:            "🔑 user:1001:profile",
-		Kind:             TabKindKeyDetail,
-		ConnID:           connID,
-		ConnName:         "Local Redis (127.0.0.1:6379)",
-		DB:               0,
-		KeyRenameInput:   "user:1001:profile",
-		KeyTTLInput:      "3600",
-		StringFormatMode: "Text",
-		SelectedRow:      0,
-		EditFieldKey:     "username",
-		EditFieldVal:     "{\n  \"name\": \"Alice\",\n  \"vip\": true,\n  \"level\": 9\n}",
-		EditFieldTTL:     "1800",
-		Detail: &model.KeyDetail{
-			Key:         "user:1001:profile",
-			Type:        model.KeyTypeHash,
-			TTL:         3600,
-			MemoryBytes: 512,
-			Length:      3,
-			LoadedAt:    time.Now(),
-			HashItems: []model.HashFieldItem{
-				{Field: "username", Value: `{"name":"Alice","vip":true,"level":9}`, TTL: 1800},
-				{Field: "email", Value: "alice@example.com", TTL: -1},
-				{Field: "last_login", Value: "2026-11-14T22:30:00Z", TTL: 7200},
-			},
+	hashTab := NewWorkspaceTab("key:test:hash", "🔑 user:1001:profile", TabKindKeyDetail, connID, "Local Redis (127.0.0.1:6379)")
+	hashTab.KeyRenameInput.Set("user:1001:profile")
+	hashTab.KeyTTLInput.Set("3600")
+	hashTab.StringFormatMode.Set("Text")
+	hashTab.SelectedRow.Set(0)
+	hashTab.EditFieldKey.Set("username")
+	hashTab.EditFieldVal.Set("{\n  \"name\": \"Alice\",\n  \"vip\": true,\n  \"level\": 9\n}")
+	hashTab.EditFieldTTL.Set("1800")
+	hashTab.Detail.Set(&model.KeyDetail{
+		Key:         "user:1001:profile",
+		Type:        model.KeyTypeHash,
+		TTL:         3600,
+		MemoryBytes: 512,
+		Length:      3,
+		LoadedAt:    time.Now(),
+		HashItems: []model.HashFieldItem{
+			{Field: "username", Value: `{"name":"Alice","vip":true,"level":9}`, TTL: 1800},
+			{Field: "email", Value: "alice@example.com", TTL: -1},
+			{Field: "last_login", Value: "2026-11-14T22:30:00Z", TTL: 7200},
 		},
-	}
-	app.Tabs = append(app.Tabs, hashTab)
-	app.ActiveTabIdx = len(app.Tabs) - 1
+	})
+	tabs := append(slices.Clone(app.Tabs.Peek()), hashTab)
+	app.Tabs.Set(tabs)
+	app.ActiveTabIdx.Set(len(tabs) - 1)
 	tester.Frame()
 
 	if !tester.HasText("HASH") {
@@ -191,8 +202,8 @@ func TestApplicationUIRenderingAndInteractions(t *testing.T) {
 
 	// 验证打开 CLI 控制台标签页
 	app.OpenCLITab(connID)
-	cliTab := app.Tabs[app.ActiveTabIdx]
-	cliTab.CLIOutputLines = append(cliTab.CLIOutputLines,
+	cliTab := app.Tabs.Peek()[app.ActiveTabIdx.Peek()]
+	cliTab.CLIOutputLines.Set(append(slices.Clone(cliTab.CLIOutputLines.Peek()),
 		"> PING",
 		"\"PONG\"",
 		"> HGETALL user:1001:profile",
@@ -200,7 +211,7 @@ func TestApplicationUIRenderingAndInteractions(t *testing.T) {
 		"2) \"{\\\"name\\\":\\\"Alice\\\",\\\"vip\\\":true}\"",
 		"3) \"email\"",
 		"4) \"alice@example.com\"",
-	)
+	))
 	tester.Frame()
 	saveTestScreenshot(t, tester, "3_cli_console.png")
 
@@ -216,4 +227,5 @@ func TestApplicationUIRenderingAndInteractions(t *testing.T) {
 	if img == nil || img.Bounds().Dx() <= 0 {
 		t.Fatal("Tester 渲染输出的 RGBA 图像为空")
 	}
+	assertNoReactiveIssues(t, tester)
 }

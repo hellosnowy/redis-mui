@@ -34,26 +34,19 @@ func makeKeyEditorFixture(keyType model.KeyType) keyEditorFixture {
 		Length:      2,
 		LoadedAt:    loadedAt,
 	}
-	tab := &WorkspaceTab{
-		ID:               "key:" + string(keyType),
-		Title:            key,
-		Kind:             TabKindKeyDetail,
-		ConnName:         "UI fixture connection",
-		DB:               0,
-		KeyRenameInput:   key,
-		KeyTTLInput:      ttl,
-		StringFormatMode: "JSON",
-		SelectedRow:      0,
-		EditFieldTTL:     "1800",
-		EditZSetScore:    "2.5",
-		Detail:           detail,
-	}
+	tab := NewWorkspaceTab("key:"+string(keyType), key, TabKindKeyDetail, "", "UI fixture connection")
+	tab.KeyRenameInput.Set(key)
+	tab.KeyTTLInput.Set(ttl)
+	tab.StringFormatMode.Set("JSON")
+	tab.SelectedRow.Set(0)
+	tab.EditFieldTTL.Set("1800")
+	tab.EditZSetScore.Set("2.5")
 	editText := ""
 	switch keyType {
 	case model.KeyTypeString:
 		detail.StringVal = `{"name":"Ada","active":true}`
 		detail.Length = int64(len(detail.StringVal))
-		tab.StringEditorText = detail.StringVal
+		tab.StringEditorText.Set(detail.StringVal)
 		editText = detail.StringVal
 	case model.KeyTypeHash:
 		editText = `{"role":"admin","enabled":true}`
@@ -61,38 +54,39 @@ func makeKeyEditorFixture(keyType model.KeyType) keyEditorFixture {
 			{Field: "profile", Value: editText, TTL: 1800},
 			{Field: "email", Value: "ada@example.test", TTL: -1},
 		}
-		tab.EditOriginalKey = "profile"
-		tab.EditFieldKey = "profile"
-		tab.EditFieldVal = editText
+		tab.EditOriginalKey.Set("profile")
+		tab.EditFieldKey.Set("profile")
+		tab.EditFieldVal.Set(editText)
 	case model.KeyTypeList:
 		editText = `{"job":"reconcile","attempt":2}`
 		detail.ListItems = []model.ListElementItem{
 			{Index: 0, Value: editText},
 			{Index: 1, Value: "queued"},
 		}
-		tab.EditFieldVal = editText
+		tab.EditFieldVal.Set(editText)
 	case model.KeyTypeSet:
 		editText = "member:customer-1042"
 		detail.SetItems = []string{editText, "member:customer-1043"}
-		tab.EditOriginalKey = editText
-		tab.EditFieldVal = editText
+		tab.EditOriginalKey.Set(editText)
+		tab.EditFieldVal.Set(editText)
 	case model.KeyTypeZSet:
 		editText = "customer:1042"
 		detail.ZSetItems = []model.ZSetMemberItem{
 			{Rank: 1, Member: editText, Score: 2.5},
 			{Rank: 2, Member: "customer:1043", Score: 1.5},
 		}
-		tab.EditOriginalKey = editText
-		tab.EditFieldVal = editText
+		tab.EditOriginalKey.Set(editText)
+		tab.EditFieldVal.Set(editText)
 	case model.KeyTypeStream:
 		editText = `{"event":"payment.created","customer":"1042"}`
 		detail.StreamItems = []model.StreamEntryItem{
 			{ID: "1731663000000-0", FieldsJson: editText},
 			{ID: "1731663001000-0", FieldsJson: `{"event":"payment.queued"}`},
 		}
-		tab.EditFieldKey = "*"
-		tab.EditFieldVal = editText
+		tab.EditFieldKey.Set("*")
+		tab.EditFieldVal.Set(editText)
 	}
+	tab.Detail.Set(detail)
 	return keyEditorFixture{
 		typeName: keyType,
 		badge:    strings.ToUpper(string(keyType)),
@@ -111,15 +105,15 @@ func newKeyEditorTestApp(t *testing.T, dark bool, tab *WorkspaceTab) *Applicatio
 		t.Fatalf("create temporary config store: %v", err)
 	}
 	app := NewApplicationWithStore(store)
-	app.DarkMode = dark
+	app.DarkMode.Set(dark)
 	connID := store.Config.Connections[0].ID
 	rt := app.ensureRuntime(connID)
-	rt.Connected = true
+	rt.Connected.Set(true)
 	// 界面状态渲染不应依赖 Redis 客户端或联系真实服务器。
 	if tab != nil {
 		tab.ConnID = connID
-		app.Tabs = []*WorkspaceTab{tab}
-		app.ActiveTabIdx = 0
+		app.Tabs.Set([]*WorkspaceTab{tab})
+		app.ActiveTabIdx.Set(0)
 	}
 	return app
 }
@@ -238,7 +232,7 @@ func TestKeyEditorTypeMatrix(t *testing.T) {
 				t.Run(fmt.Sprintf("%s_%dx%d_%s", theme.name, size[0], size[1], keyType), func(t *testing.T) {
 					fixture := makeKeyEditorFixture(keyType)
 					app := newKeyEditorTestApp(t, theme.dark, fixture.tab)
-					tester := ui.NewTester(app.View, size[0], size[1])
+					tester := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
 
 					if !tester.HasText(fixture.badge) {
 						t.Fatalf("type badge %q was not rendered", fixture.badge)
@@ -271,10 +265,11 @@ func TestKeyEditorTypeMatrix(t *testing.T) {
 					filename := fmt.Sprintf("key_editor_%s_%dx%d_%s.png", theme.name, size[0], size[1], keyType)
 					saveTestScreenshot(t, tester, filename)
 					if size[0] == 980 {
-						tester.Scroll(950, 400, 0, 500)
+						tester.Scroll(ui.Point{X: 950, Y: 400}, 0, 500)
 						tester.Frame()
 						saveTestScreenshot(t, tester, "scrolled_"+filename)
 					}
+					assertNoReactiveIssues(t, tester)
 				})
 			}
 		}
@@ -286,6 +281,7 @@ func TestReadOnlyKeyActions(t *testing.T) {
 	fixture := makeKeyEditorFixture(model.KeyTypeString)
 	app := newKeyEditorTestApp(t, true, fixture.tab)
 	app.Store.Config.Connections[0].ReadOnly = true
+	app.syncConnections()
 	tester := ui.NewTester(app.View, 1400, 880)
 	for _, name := range []string{"保存 (SET)", "设置 TTL", "删除 Key"} {
 		found := false
@@ -302,14 +298,15 @@ func TestReadOnlyKeyActions(t *testing.T) {
 		}
 	}
 	clickNamedButtonContaining(t, tester, "JSON", "美化")
-	if !strings.Contains(fixture.tab.StringEditorText, "\n") {
+	if !strings.Contains(fixture.tab.StringEditorText.Peek(), "\n") {
 		t.Fatal("只读连接仍应允许本地格式化")
 	}
 	clickNamedButtonContaining(t, tester, "复制", "内容")
-	if tester.Clipboard() != fixture.tab.StringEditorText {
+	if tester.Clipboard() != fixture.tab.StringEditorText.Peek() {
 		t.Fatal("只读连接仍应允许复制")
 	}
 	saveTestScreenshot(t, tester, "key_editor_readonly.png")
+	assertNoReactiveIssues(t, tester)
 }
 
 func TestKeyEditorEmptyCollections(t *testing.T) {
@@ -342,12 +339,12 @@ func TestKeyEditorEmptyCollections(t *testing.T) {
 					fixture.detail.SetItems = nil
 					fixture.detail.ZSetItems = nil
 					fixture.detail.StreamItems = nil
-					fixture.tab.SelectedRow = -1
-					fixture.tab.EditOriginalKey = ""
-					fixture.tab.EditFieldKey = ""
-					fixture.tab.EditFieldVal = ""
+					fixture.tab.SelectedRow.Set(-1)
+					fixture.tab.EditOriginalKey.Set("")
+					fixture.tab.EditFieldKey.Set("")
+					fixture.tab.EditFieldVal.Set("")
 					app := newKeyEditorTestApp(t, dark, fixture.tab)
-					tester := ui.NewTester(app.View, size[0], size[1])
+					tester := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
 					if !tester.HasText(emptyHeadings[keyType]) {
 						t.Fatalf("empty %s collection count is not shown", keyType)
 					}
@@ -355,6 +352,7 @@ func TestKeyEditorEmptyCollections(t *testing.T) {
 						t.Fatalf("empty %s collection lost its type badge", keyType)
 					}
 					saveTestScreenshot(t, tester, fmt.Sprintf("key_editor_empty_%s_%dx%d_%s.png", mode, size[0], size[1], keyType))
+					assertNoReactiveIssues(t, tester)
 				})
 			}
 		}
@@ -369,27 +367,20 @@ func TestKeyEditorLoadingAndErrorStates(t *testing.T) {
 		}
 		for _, size := range [][2]int{{1400, 880}, {980, 640}} {
 			t.Run(fmt.Sprintf("%s_%dx%d", mode, size[0], size[1]), func(t *testing.T) {
-				loadingTab := &WorkspaceTab{
-					ID:      "key:loading",
-					Title:   "loading:key",
-					Kind:    TabKindKeyDetail,
-					Loading: true,
-				}
+				loadingTab := NewWorkspaceTab("key:loading", "loading:key", TabKindKeyDetail, "", "")
+				loadingTab.Loading.Set(true)
 				loadingApp := newKeyEditorTestApp(t, dark, loadingTab)
-				loadingTester := ui.NewTester(loadingApp.View, size[0], size[1])
+				loadingTester := ui.NewTester(loadingApp.View, float32(size[0]), float32(size[1]))
 				if !loadingTester.HasText("正在加载键值与内存元数据") {
 					t.Fatal("loading state text was not rendered")
 				}
 				saveTestScreenshot(t, loadingTester, fmt.Sprintf("key_editor_loading_%s_%dx%d.png", mode, size[0], size[1]))
+				assertNoReactiveIssues(t, loadingTester)
 
-				errorTab := &WorkspaceTab{
-					ID:       "key:error",
-					Title:    "error:key",
-					Kind:     TabKindKeyDetail,
-					ErrorMsg: "fixture read failed",
-				}
+				errorTab := NewWorkspaceTab("key:error", "error:key", TabKindKeyDetail, "", "")
+				errorTab.ErrorMsg.Set("fixture read failed")
 				errorApp := newKeyEditorTestApp(t, dark, errorTab)
-				errorTester := ui.NewTester(errorApp.View, size[0], size[1])
+				errorTester := ui.NewTester(errorApp.View, float32(size[0]), float32(size[1]))
 				if !errorTester.HasText("fixture read failed") {
 					t.Fatal("key loading error was not rendered")
 				}
@@ -397,6 +388,7 @@ func TestKeyEditorLoadingAndErrorStates(t *testing.T) {
 					t.Fatal("retry button was not discoverable by its accessible name")
 				}
 				saveTestScreenshot(t, errorTester, fmt.Sprintf("key_editor_error_%s_%dx%d.png", mode, size[0], size[1]))
+				assertNoReactiveIssues(t, errorTester)
 			})
 		}
 	}
@@ -408,16 +400,17 @@ func TestStringEditorLocalJSONAndClipboardActions(t *testing.T) {
 	tester := ui.NewTester(app.View, 1400, 880)
 
 	clickNamedButtonContaining(t, tester, "JSON", "美化")
-	if !strings.Contains(fixture.tab.StringEditorText, "\n") {
+	if !strings.Contains(fixture.tab.StringEditorText.Peek(), "\n") {
 		t.Fatal("JSON pretty action did not format the local editor value")
 	}
 	clickNamedButtonContaining(t, tester, "JSON", "压缩")
-	if fixture.tab.StringEditorText != fixture.detail.StringVal {
-		t.Fatalf("JSON compact action produced %q, want %q", fixture.tab.StringEditorText, fixture.detail.StringVal)
+	if fixture.tab.StringEditorText.Peek() != fixture.detail.StringVal {
+		t.Fatalf("JSON compact action produced %q, want %q", fixture.tab.StringEditorText.Peek(), fixture.detail.StringVal)
 	}
 	clickNamedButtonContaining(t, tester, "复制", "内容")
-	if tester.Clipboard() != fixture.tab.StringEditorText {
-		t.Fatalf("copy action wrote %q to clipboard, want %q", tester.Clipboard(), fixture.tab.StringEditorText)
+	if tester.Clipboard() != fixture.tab.StringEditorText.Peek() {
+		t.Fatalf("copy action wrote %q to clipboard, want %q", tester.Clipboard(), fixture.tab.StringEditorText.Peek())
 	}
 	saveTestScreenshot(t, tester, "key_editor_string_json_actions.png")
+	assertNoReactiveIssues(t, tester)
 }

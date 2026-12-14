@@ -15,13 +15,15 @@ import (
 func TestLeafKeyContextMenuDeleteAndCopy(t *testing.T) {
 	fixture := makeKeyEditorFixture(model.KeyTypeString)
 	app := newKeyEditorTestApp(t, true, fixture.tab)
-	rt := app.ensureRuntime(app.ActiveConnID)
+	connID := app.ActiveConnID.Peek()
+	rt := app.ensureRuntime(connID)
 	rt.Client = &redis.ClientWrapper{CurrentDB: 0}
-	rt.Keys = []string{"user:alpha", "user:beta"}
-	rt.TreeRoots = util.BuildKeyTree(rt.Keys, ":")
+	keys := []string{"user:alpha", "user:beta"}
+	rt.Keys.Set(keys)
+	rt.TreeRoots = util.BuildKeyTree(keys, ":")
 	rt.ExpandedFolders = map[string]bool{"user": true}
-	rt.FlatRows = util.FlattenVisibleTree(rt.TreeRoots, rt.ExpandedFolders)
-	rt.ViewMode = 0
+	rt.FlatRows.Set(util.FlattenVisibleTree(rt.TreeRoots, rt.ExpandedFolders))
+	rt.ViewMode.Set(0)
 
 	tester := ui.NewTester(app.View, 1400, 880)
 
@@ -59,11 +61,11 @@ func TestLeafKeyContextMenuDeleteAndCopy(t *testing.T) {
 		t.Fatalf("choose delete key: %v", err)
 	}
 	tester.Frame()
-	if !app.ShowSingleDeleteModal {
+	if !app.ShowSingleDeleteModal.Peek() {
 		t.Fatal("expected single-key delete confirmation modal to open")
 	}
-	if app.SingleDeleteKey != "user:alpha" || app.SingleDeleteConnID != app.ActiveConnID {
-		t.Fatalf("unexpected single delete target: conn=%q key=%q", app.SingleDeleteConnID, app.SingleDeleteKey)
+	if app.SingleDeleteKey.Peek() != "user:alpha" || app.SingleDeleteConnID.Peek() != connID {
+		t.Fatalf("unexpected single delete target: conn=%q key=%q", app.SingleDeleteConnID.Peek(), app.SingleDeleteKey.Peek())
 	}
 	if !tester.HasText("确认删除 Key") || !tester.HasText("user:alpha") {
 		t.Fatal("confirmation modal missing title or key name")
@@ -77,12 +79,12 @@ func TestLeafKeyContextMenuDeleteAndCopy(t *testing.T) {
 		t.Fatalf("click cancel: %v", err)
 	}
 	tester.Frame()
-	if app.ShowSingleDeleteModal {
+	if app.ShowSingleDeleteModal.Peek() {
 		t.Fatal("cancel did not close single-key delete confirmation modal")
 	}
 
 	// 平铺列表模式同样支持右键删除确认
-	rt.ViewMode = 1
+	rt.ViewMode.Set(1)
 	tester.Frame()
 	if err := tester.RightClick("user:beta"); err != nil {
 		t.Fatalf("right click flat key row: %v", err)
@@ -91,9 +93,10 @@ func TestLeafKeyContextMenuDeleteAndCopy(t *testing.T) {
 		t.Fatalf("choose delete key in flat list: %v", err)
 	}
 	tester.Frame()
-	if !app.ShowSingleDeleteModal || app.SingleDeleteKey != "user:beta" {
-		t.Fatalf("flat list delete modal state invalid: open=%v key=%q", app.ShowSingleDeleteModal, app.SingleDeleteKey)
+	if !app.ShowSingleDeleteModal.Peek() || app.SingleDeleteKey.Peek() != "user:beta" {
+		t.Fatalf("flat list delete modal state invalid: open=%v key=%q", app.ShowSingleDeleteModal.Peek(), app.SingleDeleteKey.Peek())
 	}
+	assertNoReactiveIssues(t, tester)
 }
 
 // TestKeyMetadataDeleteButtonTopRightAndConfirm 检查“删除 Key”按钮位于键元数据右上角右对齐并触发确认弹窗。
@@ -101,10 +104,10 @@ func TestKeyMetadataDeleteButtonTopRightAndConfirm(t *testing.T) {
 	for _, size := range [][2]int{{1400, 880}, {980, 640}} {
 		fixture := makeKeyEditorFixture(model.KeyTypeString)
 		app := newKeyEditorTestApp(t, true, fixture.tab)
-		rt := app.ensureRuntime(app.ActiveConnID)
+		rt := app.ensureRuntime(app.ActiveConnID.Peek())
 		rt.Client = &redis.ClientWrapper{CurrentDB: 0}
 
-		tester := ui.NewTester(app.View, size[0], size[1])
+		tester := ui.NewTester(app.View, float32(size[0]), float32(size[1]))
 
 		metaHeading, ok := tester.Find("键元数据")
 		if !ok {
@@ -136,8 +139,8 @@ func TestKeyMetadataDeleteButtonTopRightAndConfirm(t *testing.T) {
 			t.Fatalf("click 删除 Key: %v", err)
 		}
 		tester.Frame()
-		if !app.ShowSingleDeleteModal || app.SingleDeleteKey != fixture.key {
-			t.Fatalf("clicking 删除 Key did not open confirm modal: open=%v key=%q", app.ShowSingleDeleteModal, app.SingleDeleteKey)
+		if !app.ShowSingleDeleteModal.Peek() || app.SingleDeleteKey.Peek() != fixture.key {
+			t.Fatalf("clicking 删除 Key did not open confirm modal: open=%v key=%q", app.ShowSingleDeleteModal.Peek(), app.SingleDeleteKey.Peek())
 		}
 		confirmBtn, ok := tester.AccessByRole(ui.RoleButton, "确认删除")
 		if !ok || confirmBtn.Disabled {
@@ -147,9 +150,10 @@ func TestKeyMetadataDeleteButtonTopRightAndConfirm(t *testing.T) {
 		// Esc 关闭确认弹窗
 		tester.Key(0, ui.KeyEscape)
 		tester.Frame()
-		if app.ShowSingleDeleteModal {
+		if app.ShowSingleDeleteModal.Peek() {
 			t.Fatal("Escape did not dismiss single-key delete modal")
 		}
+		assertNoReactiveIssues(t, tester)
 	}
 }
 
@@ -187,4 +191,5 @@ func TestHashSearchFieldNoVisibleTitleAndAligned(t *testing.T) {
 		t.Fatalf("Hash heading and search input are not vertically aligned: heading=%+v input=%+v",
 			heading, searchInput.Bounds)
 	}
+	assertNoReactiveIssues(t, tester)
 }
